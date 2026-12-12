@@ -3,6 +3,7 @@ import { Bell, Check, Clock, Plus } from "lucide-react";
 import { api } from "../api";
 import type { Monitor } from "../store";
 import { Callout, Empty, Panel } from "../ui";
+import { Agenda } from "./Agenda";
 
 export type Reminder = {
   id: number;
@@ -173,6 +174,7 @@ export function Reminders({ m }: { m: Monitor }) {
   });
   return (
     <>
+      <Agenda m={m} />
       <Callout>
         Os horários abaixo usam o fuso do computador. Com o Monitor na bandeja,
         os avisos continuam. Se o PC estiver desligado, os lembretes atrasados

@@ -1,7 +1,11 @@
 import type {
+  AgendaEvent,
+  AgendaSettings,
   Analysis,
   Demand,
   Email,
+  EmersonPanel,
+  PersonalFront,
   SocialProfile,
   Suggestion,
 } from "./api";
@@ -217,3 +221,316 @@ export const files = [
     size: "4,8 MB",
   },
 ];
+
+/* ── Demonstração da home nova: agenda, Emerson concierge ────────── */
+export const demoPersonalFronts: PersonalFront[] = [
+  { id: 101, name: "Família", color: "#0e7490" },
+  { id: 102, name: "Saúde", color: "#15803d" },
+  { id: 103, name: "Finanças", color: "#854d0e" },
+  { id: 104, name: "Casa", color: "#6d28d9" },
+];
+export const demoAgendaSettings: AgendaSettings = {
+  view: "semana",
+  show_weekend: true,
+  day_start: 7,
+  day_end: 20,
+  default_duration: 60,
+  default_front: 1,
+  hidden_fronts: [],
+  personal_fronts: demoPersonalFronts,
+};
+
+const mondayOf = (base: Date) => {
+  const date = new Date(base);
+  date.setHours(0, 0, 0, 0);
+  date.setDate(date.getDate() - ((date.getDay() + 6) % 7));
+  return date;
+};
+const at = (monday: Date, day: number, hour: number, minute = 0) => {
+  const date = new Date(monday);
+  date.setDate(monday.getDate() + day);
+  date.setHours(hour, minute, 0, 0);
+  return date.toISOString();
+};
+
+/** Semana fictícia ancorada na semana atual, para a home renderizar cheia. */
+export function demoAgendaEvents(): AgendaEvent[] {
+  const monday = mondayOf(new Date());
+  const nextStart = new Date(Date.now() + 2 * 3600000);
+  nextStart.setMinutes(nextStart.getMinutes() < 30 ? 30 : 0, 0, 0);
+  if (nextStart.getTime() <= Date.now())
+    nextStart.setTime(nextStart.getTime() + 3600000);
+  const rows: [number, number, number, number, string, number, string][] = [
+    // dia(seg=0), início h, início min, duração min, título, frente, local
+    [0, 8, 30, 30, "Revisar caixa de entrada e prioridades", 2, ""],
+    [0, 9, 0, 60, "Ligação com cliente sobre a proposta", 1, "Telefone"],
+    [0, 11, 0, 60, "Bloco de foco: página do cliente", 4, ""],
+    [0, 14, 0, 90, "Reunião de alinhamento do projeto", 2, "Vídeo"],
+    [0, 17, 30, 60, "Treino", 102, "Academia"],
+    [1, 9, 0, 60, "Visita a cliente industrial", 1, "Cliente · exemplo"],
+    [1, 10, 30, 45, "Revisar preços e montar cotação", 1, ""],
+    [1, 13, 30, 60, "Almoço em família", 101, "Casa"],
+    [1, 15, 0, 60, "Call de descoberta — novo lead", 3, "Vídeo"],
+    [1, 19, 0, 60, "Organizar contas do mês", 103, ""],
+    [2, 8, 0, 45, "Consulta de rotina", 102, "Clínica · exemplo"],
+    [2, 10, 0, 120, "Produção: site institucional", 4, ""],
+    [2, 14, 30, 60, "Apresentar proposta comercial", 2, "Vídeo"],
+    [2, 16, 0, 45, "Follow-up de propostas abertas", 1, ""],
+    [3, 9, 30, 60, "Reunião com fornecedor", 1, "Vídeo"],
+    [3, 11, 0, 60, "Revisar textos do manual técnico", 2, ""],
+    [3, 15, 0, 90, "Demonstração para prospect", 3, "Vídeo"],
+    [3, 18, 30, 90, "Jantar com a família", 101, "Casa"],
+    [4, 9, 0, 45, "Fechamento da semana: demandas e e-mails", 2, ""],
+    [4, 10, 30, 60, "Enviar propostas pendentes", 1, ""],
+    [4, 14, 0, 60, "Planejar a próxima semana", 4, ""],
+    [4, 16, 30, 60, "Resolver pendências da casa", 104, ""],
+    [5, 9, 0, 120, "Feira e mercado", 104, ""],
+    [5, 16, 0, 120, "Tarde em família", 101, "Parque"],
+  ];
+  const events: AgendaEvent[] = rows.map(
+    ([day, hour, minute, duration, title, front, location], index) => {
+      const starts = at(monday, day, hour, minute);
+      return {
+        ref: `event:${index + 1}`,
+        source: "event",
+        id: index + 1,
+        title,
+        starts_at: starts,
+        ends_at: new Date(
+          Date.parse(starts) + duration * 60000,
+        ).toISOString(),
+        all_day: false,
+        front_id: front,
+        location,
+        description: "",
+        status: "pendente",
+        demand_id: null,
+        reminder_minutes: 15,
+      };
+    },
+  );
+  events.push(
+    {
+      ref: "event:90",
+      source: "event",
+      id: 90,
+      title: "Aniversário em família",
+      starts_at: at(monday, 5, 0),
+      ends_at: at(monday, 6, 0),
+      all_day: true,
+      front_id: 101,
+      location: "",
+      description: "Levar o presente.",
+      status: "pendente",
+      demand_id: null,
+      reminder_minutes: null,
+    },
+    {
+      ref: "event:91",
+      source: "event",
+      id: 91,
+      title: "Próximo passo com o cliente",
+      starts_at: nextStart.toISOString(),
+      ends_at: new Date(nextStart.getTime() + 45 * 60000).toISOString(),
+      all_day: false,
+      front_id: 1,
+      location: "Vídeo",
+      description: "Confirmar escopo e prazo da proposta.",
+      status: "pendente",
+      demand_id: null,
+      reminder_minutes: 15,
+    },
+  );
+  return events;
+}
+
+/** Painel fictício: ponte desligada, pergunta na fila, cards de cada tipo. */
+export function demoEmersonPanel(): EmersonPanel {
+  const monday = mondayOf(new Date());
+  return {
+    configured: false,
+    status: "Ponte ainda não ligada (demonstração)",
+    last_sync: hoursAgo(3),
+    cadence_hours: 2,
+    next_expected_at: new Date(Date.now() + 55 * 60000).toISOString(),
+    briefing: {
+      id: 1,
+      briefing_id: "demo-briefing",
+      title: "Prioridades de agora",
+      summary:
+        "A proposta do cliente é o gargalo da semana; o resto cabe ao redor dela.",
+      priorities: [
+        {
+          title: "Enviar a proposta que o cliente aguarda",
+          detail:
+            "O pedido chegou ontem com prazo para sexta. É o item que destrava a semana.",
+          area: "Rocha Comercial",
+          urgency: "alta",
+        },
+        {
+          title: "Confirmar a consulta da semana",
+          detail: "Levar carteirinha e os exames recentes.",
+          area: "Pessoal",
+          urgency: "normal",
+        },
+        {
+          title: "Revisar as contas antes do vencimento",
+          detail: "Duas contas vencem no início da próxima semana.",
+          area: "Finanças",
+          urgency: "normal",
+        },
+      ],
+      published_at: hoursAgo(1),
+      synced_at: hoursAgo(1),
+    },
+    questions: [
+      {
+        id: 2,
+        question_id: "demo-q2",
+        text: "O que eu priorizo amanhã de manhã?",
+        answer: null,
+        status: "na_fila_local",
+        created_at: hoursAgo(0.2),
+        answered_at: null,
+        answer_actions: [],
+      },
+      {
+        id: 1,
+        question_id: "demo-q1",
+        text: "Vale remarcar a reunião de quinta?",
+        answer:
+          "Vale: ela colide com a demonstração. Posso mover para sexta de manhã e criar uma demanda de preparação.",
+        status: "respondida",
+        created_at: hoursAgo(5),
+        answered_at: hoursAgo(4),
+        answer_actions: [
+          {
+            id: "demo-a1",
+            type: "add_event",
+            label: "Agendar sexta às 10h",
+            title: "Reunião remarcada",
+            starts_at: at(monday, 4, 10),
+            ends_at: at(monday, 4, 11),
+            front_id: 2,
+            applied: false,
+            result: null,
+          },
+          {
+            id: "demo-a2",
+            type: "create_demand",
+            label: "Criar demanda de preparação",
+            title: "Preparar material da reunião",
+            front_id: 2,
+            applied: false,
+            result: null,
+          },
+        ],
+      },
+    ],
+    suggestions: [
+      {
+        id: 11,
+        suggestion_id: "demo-s1",
+        title: "Ligar para o cliente sobre a proposta",
+        detail:
+          "Por quê: o e-mail de ontem pede retorno até sexta e ainda não virou demanda.",
+        area: "profissional",
+        kind: "demanda",
+        front_id: 1,
+        starts_at: null,
+        ends_at: null,
+        status: "pendente",
+        result: null,
+        reminder_id: null,
+        demand_id: null,
+        created_at: hoursAgo(1),
+      },
+      {
+        id: 12,
+        suggestion_id: "demo-s2",
+        title: "Bloco de foco para fechar a proposta",
+        detail:
+          "Por quê: sua agenda tem um vão de 2h amanhã de manhã, antes da visita.",
+        area: "profissional",
+        kind: "compromisso",
+        front_id: 1,
+        starts_at: at(monday, 1, 8),
+        ends_at: at(monday, 1, 10),
+        status: "pendente",
+        result: null,
+        reminder_id: null,
+        demand_id: null,
+        created_at: hoursAgo(1),
+      },
+      {
+        id: 13,
+        suggestion_id: "demo-s3",
+        title: "Responder o cliente sobre o prazo",
+        detail:
+          "Por quê: ele perguntou ontem e a resposta destrava a proposta. Rascunho pronto para você revisar.",
+        area: "profissional",
+        kind: "email",
+        front_id: 1,
+        starts_at: null,
+        ends_at: null,
+        email_to: "ana@cliente.example",
+        email_subject: "Re: Orçamento para novo projeto",
+        email_body:
+          "Oi, Ana! Consigo te enviar a proposta até sexta de manhã. Qualquer ajuste de escopo, me fala por aqui. Obrigado!",
+        status: "pendente",
+        result: null,
+        reminder_id: null,
+        demand_id: null,
+        created_at: hoursAgo(1),
+      },
+      {
+        id: 14,
+        suggestion_id: "demo-s4",
+        title: "Como foi a visita ao cliente?",
+        detail:
+          "Você tinha uma visita hoje cedo. Me conta como foi que eu preparo o próximo passo.",
+        area: "profissional",
+        kind: "feedback",
+        front_id: 1,
+        starts_at: null,
+        ends_at: null,
+        status: "pendente",
+        result: null,
+        reminder_id: null,
+        demand_id: null,
+        created_at: hoursAgo(0.5),
+      },
+      {
+        id: 15,
+        suggestion_id: "demo-s5",
+        title: "Separar os exames da consulta",
+        detail: "Por quê: a consulta é esta semana e os exames estão no e-mail.",
+        area: "pessoal",
+        kind: "tarefa",
+        front_id: 102,
+        starts_at: at(monday, 2, 7, 30),
+        ends_at: null,
+        status: "pendente",
+        result: null,
+        reminder_id: null,
+        demand_id: null,
+        created_at: hoursAgo(2),
+      },
+    ],
+    email_reviews: [
+      {
+        id: 1,
+        email_id: 1,
+        subject: "Orçamento para novo projeto",
+        sender: "Ana Souza <ana@cliente.example>",
+        qwen_importance: "importante",
+        importance: "acao",
+        explanation:
+          "Pedido com prazo explícito e cliente aguardando: é a ação número um da semana.",
+        area: "profissional",
+        reviewed_at: hoursAgo(1),
+      },
+    ],
+    config: { cadence_hours: 2 },
+  };
+}

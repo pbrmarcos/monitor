@@ -122,11 +122,13 @@ export default function App() {
       .catch(() => {});
   }, [detail, connected]);
 
+  // Agenda é o foco da home: o assistente local começa recolhido (sem coluna
+  // direita espremendo a agenda) e só abre se o Marcos pedir.
   const [assistantOpen, setAssistantOpen] = useState(() => {
     try {
-      return localStorage.getItem("monitor:assistant") !== "closed";
+      return localStorage.getItem("monitor:assistant") === "open";
     } catch {
-      return true;
+      return false;
     }
   });
   const toggleAssistant = () =>

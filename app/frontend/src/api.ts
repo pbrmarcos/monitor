@@ -109,14 +109,52 @@ export type EmersonBriefing = {
   published_at: string;
   synced_at: string;
 };
+export type EmersonQuestionStatus =
+  | "na_fila_local"
+  | "aguardando_envio"
+  | "aguardando_resposta"
+  | "respondida";
+export type EmersonAnswerActionType =
+  | "add_event"
+  | "update_event"
+  | "create_demand"
+  | "create_task";
+/** Botão que a resposta do Emerson oferece; aplicar executa no Monitor. */
+export type EmersonAnswerAction = {
+  id: string | number;
+  type: EmersonAnswerActionType | string;
+  label: string;
+  title?: string | null;
+  starts_at?: string | null;
+  ends_at?: string | null;
+  front_id?: number | null;
+  event_ref?: string | null;
+  applied?: boolean;
+  result?: string | Record<string, unknown> | null;
+};
 export type EmersonQuestion = {
   id: number;
   question_id: string;
   text: string;
   answer: string | null;
-  status: string;
+  status: EmersonQuestionStatus | string;
   created_at: string;
   answered_at: string | null;
+  answer_actions?: EmersonAnswerAction[];
+};
+export type EmersonSuggestionKind =
+  | "compromisso"
+  | "demanda"
+  | "tarefa"
+  | "email"
+  | "feedback"
+  | "ambos";
+/** Rascunho devolvido ao aceitar kind=email; nunca é enviado sozinho. */
+export type EmailDraft = {
+  to: string;
+  subject: string;
+  body: string;
+  mailto: string;
 };
 export type EmersonSuggestion = {
   id: number;
@@ -124,14 +162,27 @@ export type EmersonSuggestion = {
   title: string;
   detail: string;
   area: string;
-  kind: string;
+  kind: EmersonSuggestionKind | string;
   front_id: number | null;
   starts_at: string | null;
   ends_at: string | null;
+  email_to?: string | null;
+  email_subject?: string | null;
+  email_body?: string | null;
+  context?: string | null;
   status: string;
+  result?: string | Record<string, unknown> | null;
+  draft?: EmailDraft | null;
   reminder_id: number | null;
   demand_id: number | null;
   created_at: string;
+};
+/** Ajustes que o usuário pode fazer no card antes de aceitar. */
+export type EmersonSuggestionEdits = {
+  title?: string;
+  starts_at?: string;
+  ends_at?: string;
+  front_id?: number;
 };
 export type EmersonEmailReview = {
   id: number;
@@ -154,6 +205,59 @@ export type EmersonPanel = {
   questions: EmersonQuestion[];
   suggestions: EmersonSuggestion[];
   email_reviews: EmersonEmailReview[];
+  config?: { cadence_hours?: number } | null;
+};
+
+/* ── Agenda editável ─────────────────────────────────────────────── */
+/** Frentes pessoais têm id >= 101; as de trabalho são 1–4. */
+export type PersonalFront = { id: number; name: string; color: string };
+export type AgendaView = "semana" | "dia" | "lista";
+export type AgendaSettings = {
+  view: AgendaView | string;
+  show_weekend: boolean;
+  /** Hora cheia (7) ou "07:00", conforme o backend devolver. */
+  day_start: number | string;
+  day_end: number | string;
+  default_duration: number;
+  default_front: number | null;
+  hidden_fronts: number[];
+  personal_fronts: PersonalFront[];
+};
+export type AgendaEvent = {
+  ref: string;
+  source: "event" | "reminder" | "demand" | string;
+  id: number;
+  title: string;
+  starts_at: string;
+  ends_at: string | null;
+  all_day: boolean;
+  front_id: number | null;
+  location?: string | null;
+  description?: string | null;
+  status: string;
+  demand_id?: number | null;
+  reminder_minutes?: number | null;
+};
+export type AgendaResponse = {
+  events: AgendaEvent[];
+  settings: AgendaSettings;
+};
+export type AgendaEventInput = {
+  title: string;
+  starts_at: string;
+  ends_at: string | null;
+  all_day: boolean;
+  front_id: number | null;
+  location: string;
+  description: string;
+  reminder_minutes: number | null;
+};
+/** Convite pronto para o usuário enviar; o Monitor nunca envia sozinho. */
+export type AgendaInvite = {
+  subject: string;
+  body: string;
+  ics: string;
+  mailto: string;
 };
 export type AppSettings = {
   model: string;
@@ -263,6 +367,59 @@ export async function api<T>(
   }
   return response.status === 204 ? (undefined as T) : response.json();
 }
+/* ── Ponte Emerson e agenda: chamadas do contrato ────────────────── */
+/** Perguntar nunca é bloqueado: sem ponte, a pergunta fica na fila local. */
+export const emersonAsk = (text: string, context?: string) =>
+  api<EmersonQuestion>("/emerson/questions", "POST", {
+    text,
+    ...(context ? { context } : {}),
+  });
+export const applyAnswerAction = (
+  questionId: number | string,
+  actionId: string | number,
+) =>
+  api<{ result?: string | Record<string, unknown>; applied?: boolean }>(
+    `/emerson/questions/${questionId}/actions/${actionId}/apply`,
+    "POST",
+  );
+export const acceptEmersonSuggestion = (
+  id: number,
+  edits?: EmersonSuggestionEdits,
+) =>
+  api<{
+    result?: string | Record<string, unknown>;
+    draft?: EmailDraft;
+    to?: string;
+    subject?: string;
+    body?: string;
+    mailto?: string;
+  }>(`/emerson/suggestions/${id}/accept`, "POST", edits ?? {});
+export const dismissEmersonSuggestion = (id: number) =>
+  api(`/emerson/suggestions/${id}/dismiss`, "POST");
+export const emersonSuggestionFeedback = (id: number, text: string) =>
+  api(`/emerson/suggestions/${id}/feedback`, "POST", { text });
+
+export const agendaEvents = (start: string, end: string) =>
+  api<AgendaResponse>(
+    `/agenda/events?start=${encodeURIComponent(start)}&end=${encodeURIComponent(end)}`,
+  );
+export const createAgendaEvent = (input: AgendaEventInput) =>
+  api<AgendaEvent>("/agenda/events", "POST", input);
+export const updateAgendaEvent = (
+  ref: string,
+  input: Partial<AgendaEventInput>,
+) => api<AgendaEvent>(`/agenda/events/${encodeURIComponent(ref)}`, "PUT", input);
+export const deleteAgendaEvent = (ref: string) =>
+  api(`/agenda/events/${encodeURIComponent(ref)}`, "DELETE");
+export const duplicateAgendaEvent = (ref: string) =>
+  api<AgendaEvent>(`/agenda/events/${encodeURIComponent(ref)}/duplicate`, "POST");
+export const completeAgendaEvent = (ref: string) =>
+  api(`/agenda/events/${encodeURIComponent(ref)}/complete`, "POST");
+export const agendaInvite = (ref: string) =>
+  api<AgendaInvite>(`/agenda/events/${encodeURIComponent(ref)}/invite`);
+export const saveAgendaSettings = (settings: AgendaSettings) =>
+  api<AgendaSettings>("/agenda/ui-settings", "PUT", settings);
+
 export type Preferences = {
   name: string;
   tagline: string;
