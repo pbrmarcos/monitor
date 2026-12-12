@@ -393,20 +393,40 @@ class EmersonBriefing(SQLModel, table=True):
     synced_at: datetime = Field(default_factory=now)
 
 
+class AgendaEvent(SQLModel, table=True):
+    """Compromisso da agenda unificada. front_id 1-4 = trabalho; >=101 = frente pessoal."""
+    __table_args__ = {'sqlite_autoincrement': True}
+    id: int | None = Field(default=None, primary_key=True)
+    title: str
+    starts_at: datetime = Field(index=True)
+    ends_at: datetime
+    all_day: bool = False
+    front_id: int | None = None
+    location: str = ''
+    description: str = ''
+    status: str = Field(default='pendente', index=True)  # pendente | concluido | cancelado
+    reminder_minutes: int | None = None
+    origin_key: str | None = Field(default=None, unique=True)
+    created_at: datetime = Field(default_factory=now)
+
+
 class EmersonQuestion(SQLModel, table=True):
-    """Pergunta ao Emerson via relay; a resposta chega na sincronização seguinte."""
+    """Pergunta ao Emerson. Sem ponte, fica na fila local (na_fila_local) até configurar o relay."""
     __table_args__ = {'sqlite_autoincrement': True}
     id: int | None = Field(default=None, primary_key=True)
     question_id: str = Field(unique=True)
     text: str
+    context: str = ''  # texto ou JSON (objeto/lista) serializado
     answer: str | None = None
-    status: str = Field(default='aguardando_envio', index=True)  # aguardando_envio | aguardando_resposta | respondida
+    answer_actions: str = '[]'  # JSON: [{id,type,label,...,applied,result}]
+    # na_fila_local | aguardando_envio | aguardando_resposta | respondida
+    status: str = Field(default='aguardando_envio', index=True)
     created_at: datetime = Field(default_factory=now)
     answered_at: datetime | None = None
 
 
 class EmersonSuggestion(SQLModel, table=True):
-    """Card de sugestão do Emerson; aceitar cria compromisso/demanda, recusar arquiva."""
+    """Card de ação do Emerson; aceitar executa conforme o kind, recusar arquiva."""
     __table_args__ = {'sqlite_autoincrement': True}
     id: int | None = Field(default=None, primary_key=True)
     source_key: str = Field(unique=True)
@@ -414,13 +434,20 @@ class EmersonSuggestion(SQLModel, table=True):
     title: str
     detail: str = ''
     area: str = 'profissional'  # pessoal | profissional | ambos
-    kind: str = 'compromisso'  # compromisso | demanda | ambos
-    front_id: int | None = None
+    # compromisso | demanda | tarefa | email | feedback | ambos
+    kind: str = 'compromisso'
+    front_id: int | None = None  # 1-4 trabalho, >=101 pessoal
     starts_at: datetime | None = None
     ends_at: datetime | None = None
+    email_to: str = ''
+    email_subject: str = ''
+    email_body: str = ''
+    context: str = ''  # texto ou JSON serializado
+    result: str = ''  # JSON do que foi criado ao aceitar ({kind,id,ref,label,...})
     status: str = Field(default='pendente', index=True)  # pendente | aceita | recusada
     reminder_id: int | None = None
     demand_id: int | None = None
+    event_id: int | None = None
     created_at: datetime = Field(default_factory=now)
 
 

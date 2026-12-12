@@ -43,9 +43,31 @@ class Briefing(BaseModel):
     priorities: list[PriorityItem] = Field(default_factory=list, max_length=20)
 
 
+def _front_ok(value):
+    return value is None or 1 <= value <= 4 or 101 <= value <= 9999
+
+
+def _context_text(value):
+    if value is None:
+        return ''
+    return value[:8000] if isinstance(value, str) else json.dumps(value, ensure_ascii=False)[:8000]
+
+
+def _context_out(value):
+    if not value:
+        return ''
+    if value[:1] in ('{', '['):
+        try:
+            return json.loads(value)
+        except ValueError:
+            return value
+    return value
+
+
 class QuestionInput(BaseModel):
     question_id: str = Field(min_length=8, max_length=120, pattern=r'^[a-zA-Z0-9_-]+$')
     text: str = Field(min_length=1, max_length=4000)
+    context: str | dict | list | None = None
 
     @field_validator('text')
     @classmethod
@@ -63,10 +85,22 @@ class SuggestionInput(BaseModel):
     title: str = Field(min_length=1, max_length=200)
     detail: str = Field(default='', max_length=2000)
     area: str = Field(default='profissional', pattern=r'^(pessoal|profissional|ambos)$')
-    kind: str = Field(default='compromisso', pattern=r'^(compromisso|demanda|ambos)$')
-    front_id: int | None = Field(default=None, ge=1, le=4)
+    kind: str = Field(default='compromisso',
+                      pattern=r'^(compromisso|demanda|tarefa|email|feedback|ambos)$')
+    front_id: int | None = None  # 1-4 trabalho, >=101 pessoal
     starts_at: str | None = Field(default=None, max_length=40)
     ends_at: str | None = Field(default=None, max_length=40)
+    email_to: str = Field(default='', max_length=300)
+    email_subject: str = Field(default='', max_length=300)
+    email_body: str = Field(default='', max_length=8000)
+    context: str | dict | list | None = None
+
+    @field_validator('front_id')
+    @classmethod
+    def front(cls, value):
+        if not _front_ok(value):
+            raise ValueError('front_id inválido')
+        return value
 
 
 class EmailSummary(BaseModel):
@@ -93,8 +127,28 @@ class EmailReviewInput(BaseModel):
     area: str = Field(default='profissional', pattern=r'^(pessoal|profissional|ambos)$')
 
 
+class AnswerAction(BaseModel):
+    id: str = Field(min_length=1, max_length=120, pattern=r'^[a-zA-Z0-9_-]+$')
+    type: str = Field(pattern=r'^(add_event|update_event|create_demand|create_task)$')
+    label: str = Field(default='', max_length=200)
+    title: str | None = Field(default=None, max_length=300)
+    starts_at: str | None = Field(default=None, max_length=40)
+    ends_at: str | None = Field(default=None, max_length=40)
+    front_id: int | None = None
+    event_ref: str | None = Field(default=None, max_length=60)
+    detail: str | None = Field(default=None, max_length=2000)
+
+    @field_validator('front_id')
+    @classmethod
+    def front(cls, value):
+        if not _front_ok(value):
+            raise ValueError('front_id inválido')
+        return value
+
+
 class AnswerInput(BaseModel):
     text: str = Field(min_length=1, max_length=10000)
+    actions: list[AnswerAction] = Field(default_factory=list, max_length=10)
 
     @field_validator('text')
     @classmethod
@@ -137,6 +191,11 @@ def create_app(database=None, app_token=None, site_tokens=None, emerson_token=No
         db.execute('CREATE TABLE IF NOT EXISTS emerson_briefings (id INTEGER PRIMARY KEY AUTOINCREMENT, briefing_id TEXT NOT NULL UNIQUE, payload TEXT NOT NULL, created_at TEXT NOT NULL DEFAULT (strftime(\'%Y-%m-%dT%H:%M:%fZ\',\'now\')))')
         db.execute('CREATE TABLE IF NOT EXISTS emerson_questions (id INTEGER PRIMARY KEY AUTOINCREMENT, question_id TEXT NOT NULL UNIQUE, text TEXT NOT NULL, answer TEXT, created_at TEXT NOT NULL DEFAULT (strftime(\'%Y-%m-%dT%H:%M:%fZ\',\'now\')), answered_at TEXT)')
         db.execute('CREATE TABLE IF NOT EXISTS emerson_suggestions (id INTEGER PRIMARY KEY AUTOINCREMENT, suggestion_id TEXT NOT NULL UNIQUE, payload TEXT NOT NULL, created_at TEXT NOT NULL DEFAULT (strftime(\'%Y-%m-%dT%H:%M:%fZ\',\'now\')))')
+        question_columns = {row[1] for row in db.execute('PRAGMA table_info(emerson_questions)')}
+        for name, definition in {'context': "TEXT NOT NULL DEFAULT ''",
+                                 'actions': "TEXT NOT NULL DEFAULT '[]'"}.items():
+            if name not in question_columns:
+                db.execute(f'ALTER TABLE emerson_questions ADD COLUMN {name} {definition}')
         db.execute('CREATE TABLE IF NOT EXISTS emerson_email_summaries (id INTEGER PRIMARY KEY AUTOINCREMENT, summary_id TEXT NOT NULL UNIQUE, payload TEXT NOT NULL, review TEXT, created_at TEXT NOT NULL DEFAULT (strftime(\'%Y-%m-%dT%H:%M:%fZ\',\'now\')), reviewed_at TEXT)')
     app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
     rate_lock = threading.Lock()
@@ -222,7 +281,9 @@ def create_app(database=None, app_token=None, site_tokens=None, emerson_token=No
 
     def question_out(row):
         return {'id': row['id'], 'question_id': row['question_id'], 'text': row['text'],
-                'answer': row['answer'], 'created_at': row['created_at'], 'answered_at': row['answered_at']}
+                'context': _context_out(row['context']), 'answer': row['answer'],
+                'actions': json.loads(row['actions'] or '[]'),
+                'created_at': row['created_at'], 'answered_at': row['answered_at']}
 
     @app.post('/emerson/briefing', status_code=202)
     def publish_briefing(payload: Briefing, authorization: Annotated[str | None, Header()] = None):
@@ -256,10 +317,10 @@ def create_app(database=None, app_token=None, site_tokens=None, emerson_token=No
                 raise HTTPException(429, 'Limite de perguntas atingido.', headers={'Retry-After': '60'})
             rate['emerson-questions'] = (minute, count + 1)
         with connect() as db:
-            db.execute('INSERT OR IGNORE INTO emerson_questions(question_id,text) VALUES (?,?)',
-                       (payload.question_id, payload.text))
+            db.execute('INSERT OR IGNORE INTO emerson_questions(question_id,text,context) VALUES (?,?,?)',
+                       (payload.question_id, payload.text, _context_text(payload.context)))
             row = db.execute('SELECT * FROM emerson_questions WHERE question_id=?', (payload.question_id,)).fetchone()
-            if row['text'] != payload.text:
+            if row['text'] != payload.text or row['context'] != _context_text(payload.context):
                 raise HTTPException(409, 'Este identificador já foi usado por outra pergunta.')
         return question_out(row)
 
@@ -277,11 +338,13 @@ def create_app(database=None, app_token=None, site_tokens=None, emerson_token=No
             row = db.execute('SELECT * FROM emerson_questions WHERE question_id=?', (question_id,)).fetchone()
             if not row:
                 raise HTTPException(404, 'Pergunta não encontrada.')
-            if row['answer'] is not None and row['answer'] != payload.text:
+            actions_json = json.dumps([a.model_dump() for a in payload.actions], ensure_ascii=False)
+            if row['answer'] is not None and (row['answer'] != payload.text
+                                              or (row['actions'] or '[]') != actions_json):
                 raise HTTPException(409, 'Esta pergunta já foi respondida.')
             if row['answer'] is None:
-                db.execute("UPDATE emerson_questions SET answer=?, answered_at=strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE question_id=?",
-                           (payload.text, question_id))
+                db.execute("UPDATE emerson_questions SET answer=?, actions=?, answered_at=strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE question_id=?",
+                           (payload.text, actions_json, question_id))
                 row = db.execute('SELECT * FROM emerson_questions WHERE question_id=?', (question_id,)).fetchone()
         return question_out(row)
 
@@ -300,7 +363,11 @@ def create_app(database=None, app_token=None, site_tokens=None, emerson_token=No
                        (payload.suggestion_id, payload.model_dump_json()))
             row = db.execute('SELECT id,payload,created_at FROM emerson_suggestions WHERE suggestion_id=?',
                              (payload.suggestion_id,)).fetchone()
-            if json.loads(row['payload']) != payload.model_dump():
+            # Sugestões gravadas antes dos campos novos ganham os padrões na comparação.
+            stored = {**SuggestionInput(suggestion_id=payload.suggestion_id,
+                                        title=payload.title).model_dump(),
+                      **json.loads(row['payload'])}
+            if stored != payload.model_dump():
                 raise HTTPException(409, 'Este identificador já foi usado por outra sugestão.')
         return {'accepted': True, 'id': row['id'], 'created_at': row['created_at']}
 

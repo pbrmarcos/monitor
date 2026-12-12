@@ -131,8 +131,12 @@ def test_backend_sync_suggestions_questions_and_email_reviews(tmp_path):
         panel = api.get('/emerson').json()
         assert panel['configured'] is False and panel['briefing'] is None
         assert panel['cadence_hours'] == 2
-        assert api.post('/emerson/questions', json={'text': 'Oi?'}).status_code == 409
+        # Sem ponte a pergunta nunca bloqueia: fica na fila local.
+        queued = api.post('/emerson/questions', json={'text': 'Oi?'})
+        assert queued.status_code == 201
+        assert queued.json()['status'] == 'na_fila_local'
         assert not emerson.sync(app.state.engine, vault)
+        assert api.get('/emerson').json()['questions'][0]['status'] == 'na_fila_local'
 
         api.put('/relay', json={'url': 'https://relay.example.org', 'token': APP_TOKEN})
         remote_api.post('/emerson/briefing', json=BRIEFING, headers=EMERSON)
@@ -202,7 +206,9 @@ def test_backend_sync_suggestions_questions_and_email_reviews(tmp_path):
             db.commit()
         assert emerson.sync(app.state.engine, vault, transport=transport_for(remote_api))
         pending_q = remote_api.get('/emerson/questions/pending', headers=EMERSON).json()
-        assert [q['question_id'] for q in pending_q] == ['pergunta-local-01']
+        # A pergunta da fila local ('Oi?') também sai ao configurar a ponte.
+        assert [q['text'] for q in pending_q] == ['Oi?', 'O que priorizo?']
+        assert pending_q[1]['question_id'] == 'pergunta-local-01'
         remote_api.post('/emerson/questions/pergunta-local-01/answer',
                         json={'text': 'A proposta primeiro.'}, headers=EMERSON)
         assert emerson.sync(app.state.engine, vault, transport=transport_for(remote_api))

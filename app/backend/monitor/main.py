@@ -29,7 +29,7 @@ from .models import Conversation, ChatTurn, AssistantRule, Reminder
 from .secrets_store import KeyringStore, MemoryStore, SecretError
 from .llm_runtime import ModelRuntime
 
-VERSION = '0.13.0-alpha.2'
+VERSION = '0.14.0-alpha.1'
 Stage = Literal['novo', 'qualificacao', 'preparar_proposta', 'proposta_enviada', 'acompanhar', 'ganho', 'perdido']
 
 
@@ -141,7 +141,23 @@ def migrate(engine):
         for name in ('source_markdown', 'source_name'):
             if name not in skill_columns:
                 connection.execute(text(f"ALTER TABLE assistantskill ADD COLUMN {name} VARCHAR NOT NULL DEFAULT ''"))
-        for version in (1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13):  # 13: ponte Emerson (briefings e perguntas)
+        # Versão 14: agenda unificada (agendaevent via create_all), fila local do
+        # Emerson (contexto/ações nas perguntas) e cards de ação expandidos.
+        question_columns = {row[1] for row in connection.execute(text('PRAGMA table_info(emersonquestion)'))}
+        for name, definition in {'context': "VARCHAR NOT NULL DEFAULT ''",
+                                 'answer_actions': "VARCHAR NOT NULL DEFAULT '[]'"}.items():
+            if name not in question_columns:
+                connection.execute(text(f'ALTER TABLE emersonquestion ADD COLUMN {name} {definition}'))
+        suggestion_columns = {row[1] for row in connection.execute(text('PRAGMA table_info(emersonsuggestion)'))}
+        for name, definition in {'email_to': "VARCHAR NOT NULL DEFAULT ''",
+                                 'email_subject': "VARCHAR NOT NULL DEFAULT ''",
+                                 'email_body': "VARCHAR NOT NULL DEFAULT ''",
+                                 'context': "VARCHAR NOT NULL DEFAULT ''",
+                                 'result': "VARCHAR NOT NULL DEFAULT ''",
+                                 'event_id': 'INTEGER'}.items():
+            if name not in suggestion_columns:
+                connection.execute(text(f'ALTER TABLE emersonsuggestion ADD COLUMN {name} {definition}'))
+        for version in (1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14):  # 13: ponte Emerson; 14: agenda/fila local
             connection.execute(text('INSERT OR IGNORE INTO schema_migrations VALUES (:v)'), {'v': version})
 
 
