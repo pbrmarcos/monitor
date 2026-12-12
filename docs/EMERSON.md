@@ -45,7 +45,11 @@ briefing e as respostas já recebidas são mantidos.
 O Emerson aparece com as mesmas expressões animadas do Muse (GIFs em
 loop embutidos como data URI em
 `app/frontend/src/assets/emerson-avatar-gifs.ts`, sem binário no
-repositório). A expressão segue o estado real do Monitor:
+repositório). No estado `working`, o notebook que ele usa para digitar é
+um Dell G15 grafite (dark shadow gray), com logo circular DELL na tampa,
+linhas diagonais do padrão triangular, grade de exaustão com cobre e o
+"G" laranja perto da dobradiça. A expressão segue o estado real do
+Monitor:
 
 | Estado                         | Quando                                                                                               |
 | ------------------------------ | ---------------------------------------------------------------------------------------------------- |
