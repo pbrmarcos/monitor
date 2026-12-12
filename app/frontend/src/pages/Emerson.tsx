@@ -21,6 +21,12 @@ import {
 import type { Monitor } from "../store";
 import { Callout, Empty, frontLabel, Panel } from "../ui";
 import emersonAvatar from "../assets/emerson-avatar.svg";
+import {
+  emersonAvatarGifs,
+  type EmersonAvatarState,
+} from "../assets/emerson-avatar-gifs";
+
+export type { EmersonAvatarState };
 import { useDictation } from "./Composer";
 
 /** Lê a resposta em voz alta com a voz do sistema, quando o WebView oferece. */
@@ -50,16 +56,68 @@ export function ListenButton({ text }: { text: string }) {
   );
 }
 
-export function EmersonAvatar({ size = 40 }: { size?: number }) {
+/** Respeita quem prefere menos movimento: avatar parado, sem GIF. */
+export function usePrefersReducedMotion(): boolean {
+  const [reduced, setReduced] = useState(
+    () =>
+      typeof window !== "undefined" &&
+      typeof window.matchMedia === "function" &&
+      window.matchMedia("(prefers-reduced-motion: reduce)").matches,
+  );
+  useEffect(() => {
+    if (typeof window.matchMedia !== "function") return;
+    const query = window.matchMedia("(prefers-reduced-motion: reduce)");
+    const onChange = () => setReduced(query.matches);
+    query.addEventListener?.("change", onChange);
+    return () => query.removeEventListener?.("change", onChange);
+  }, []);
+  return reduced;
+}
+
+/**
+ * Avatar animado do Emerson, com as mesmas expressões do Muse.
+ * Em tamanho pequeno (cards, lista da conversa) use animated={false}
+ * para não distrair; com prefers-reduced-motion, sempre o SVG estático.
+ */
+export function EmersonAvatar({
+  size = 40,
+  state = "idle",
+  animated = true,
+}: {
+  size?: number;
+  state?: EmersonAvatarState;
+  animated?: boolean;
+}) {
+  const reducedMotion = usePrefersReducedMotion();
+  const showGif = animated && !reducedMotion;
   return (
     <img
+      key={showGif ? state : "static"}
       className="emerson-avatar"
-      src={emersonAvatar}
+      data-avatar-state={showGif ? state : "static"}
+      src={showGif ? emersonAvatarGifs[state] : emersonAvatar}
       alt="Emerson"
       width={size}
       height={size}
+      draggable={false}
     />
   );
+}
+
+/**
+ * Prioridade das expressões: comemorar > fazendo algo novo > acordando >
+ * trabalhando (sincronizando ou pergunta na fila) > olhando para os lados.
+ */
+export function deriveAvatarState(input: {
+  waking: boolean;
+  transient: EmersonAvatarState | null;
+  working: boolean;
+  pendingQuestion: boolean;
+}): EmersonAvatarState {
+  if (input.transient) return input.transient;
+  if (input.waking) return "waking";
+  if (input.working || input.pendingQuestion) return "working";
+  return "idle";
 }
 
 const urgencyLabel: Record<string, string> = {
@@ -107,7 +165,54 @@ export function freshness(panel: EmersonPanel | null): string {
 
 export function useEmerson(m: Monitor) {
   const [panel, setPanel] = useState<EmersonPanel | null>(null),
-    [working, setWorking] = useState(false);
+    [working, setWorking] = useState(false),
+    [waking, setWaking] = useState(true),
+    [transient, setTransient] = useState<EmersonAvatarState | null>(null);
+  const transientTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  /** Expressão passageira (making/milestone) por alguns segundos. */
+  function flash(state: EmersonAvatarState, seconds = 5) {
+    setTransient(state);
+    if (transientTimer.current) clearTimeout(transientTimer.current);
+    transientTimer.current = setTimeout(
+      () => setTransient(null),
+      seconds * 1000,
+    );
+  }
+  const celebrate = () => flash("milestone");
+  useEffect(() => {
+    const timer = setTimeout(() => setWaking(false), 5000);
+    return () => {
+      clearTimeout(timer);
+      if (transientTimer.current) clearTimeout(transientTimer.current);
+    };
+  }, []);
+  // Novidades depois da primeira carga mudam a expressão: briefing ou
+  // sugestão nova = making; resposta que chega = milestone.
+  const seenRef = useRef<{
+    briefingId: string | null;
+    suggestions: Set<string>;
+    answered: Set<string>;
+  } | null>(null);
+  useEffect(() => {
+    if (!panel) return;
+    const briefingId = panel.briefing?.briefing_id ?? null;
+    const suggestions = new Set(panel.suggestions.map((s) => s.suggestion_id));
+    const answered = new Set(
+      panel.questions.filter((q) => q.answer).map((q) => q.question_id),
+    );
+    const seen = seenRef.current;
+    seenRef.current = { briefingId, suggestions, answered };
+    if (!seen) return;
+    if ([...answered].some((id) => !seen.answered.has(id))) {
+      flash("milestone");
+    } else if (
+      (briefingId && briefingId !== seen.briefingId) ||
+      [...suggestions].some((id) => !seen.suggestions.has(id))
+    ) {
+      flash("making");
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [panel]);
   async function refresh() {
     if (!m.connected || m.preview) return;
     try {
@@ -143,13 +248,21 @@ export function useEmerson(m: Monitor) {
       await refresh();
       await m.refreshDemands();
       m.setNotice(notice);
+      return true;
     } catch (e) {
       m.fail(e);
+      return false;
     } finally {
       setWorking(false);
     }
   }
-  return { panel, working, refresh, action };
+  const avatarState = deriveAvatarState({
+    waking,
+    transient,
+    working,
+    pendingQuestion: pendingRef.current,
+  });
+  return { panel, working, refresh, action, avatarState, celebrate };
 }
 
 export function SuggestionCard({
@@ -166,7 +279,7 @@ export function SuggestionCard({
   return (
     <article className="emerson-suggestion">
       <div className="emerson-suggestion-head">
-        <EmersonAvatar size={32} />
+        <EmersonAvatar size={32} animated={false} />
         <div>
           <strong>{item.title}</strong>
           <small>
@@ -254,7 +367,7 @@ function BriefingBody({
 
 /** Painel do Emerson na tela inicial: briefing, sugestões e pergunta rápida. */
 export function EmersonHome({ m }: { m: Monitor }) {
-  const { panel, working, action } = useEmerson(m);
+  const { panel, working, action, avatarState, celebrate } = useEmerson(m);
   const [text, setText] = useState("");
   const dictation = useDictation(
     (spoken) =>
@@ -278,7 +391,10 @@ export function EmersonHome({ m }: { m: Monitor }) {
     >
       <div className="panel-body">
         <div className="emerson-head">
-          <EmersonAvatar size={56} />
+          <EmersonAvatar
+            size={56}
+            state={dictation.phase === "idle" ? avatarState : "working"}
+          />
           <div>
             <strong>Seu agente pessoal, aqui dentro.</strong>
             <small>
@@ -308,7 +424,7 @@ export function EmersonHome({ m }: { m: Monitor }) {
               void action(
                 () => api(`/emerson/suggestions/${item.id}/accept`, "POST"),
                 "Sugestão aceita e colocada na sua agenda.",
-              )
+              ).then((ok) => ok && celebrate())
             }
             onDismiss={() =>
               void action(
@@ -320,7 +436,7 @@ export function EmersonHome({ m }: { m: Monitor }) {
         ))}
         {latestAnswer && (
           <div className="emerson-answer">
-            <EmersonAvatar size={32} />
+            <EmersonAvatar size={32} state="idle" />
             <div>
               <small>Você perguntou: {latestAnswer.text}</small>
               <p>{latestAnswer.answer}</p>
@@ -385,7 +501,7 @@ export function EmersonHome({ m }: { m: Monitor }) {
 }
 
 export function Emerson({ m }: { m: Monitor }) {
-  const { panel, working, action } = useEmerson(m);
+  const { panel, working, action, avatarState, celebrate } = useEmerson(m);
   const [text, setText] = useState("");
   const dictation = useDictation(
     (spoken) =>
@@ -399,7 +515,7 @@ export function Emerson({ m }: { m: Monitor }) {
       <Panel title="Emerson">
         <div className="panel-body">
           <div className="emerson-head">
-            <EmersonAvatar size={56} />
+            <EmersonAvatar size={56} state="waking" />
             <div>
               <strong>Emerson</strong>
               <small>Demonstração</small>
@@ -425,7 +541,10 @@ export function Emerson({ m }: { m: Monitor }) {
       >
         <div className="panel-body">
           <div className="emerson-head">
-            <EmersonAvatar size={56} />
+            <EmersonAvatar
+              size={56}
+              state={dictation.phase === "idle" ? avatarState : "working"}
+            />
             <div>
               <strong>
                 Prioridades explicadas, vida pessoal e profissional.
@@ -497,7 +616,7 @@ export function Emerson({ m }: { m: Monitor }) {
                 void action(
                   () => api(`/emerson/suggestions/${item.id}/accept`, "POST"),
                   "Sugestão aceita e colocada na sua agenda.",
-                )
+                ).then((ok) => ok && celebrate())
               }
               onDismiss={() =>
                 void action(
@@ -543,7 +662,7 @@ export function Emerson({ m }: { m: Monitor }) {
                   : ""}
               </small>
               <div className="emerson-answer">
-                <EmersonAvatar size={32} />
+                <EmersonAvatar size={32} animated={false} />
                 <p>{review.explanation}</p>
               </div>
             </article>
@@ -626,7 +745,7 @@ export function Emerson({ m }: { m: Monitor }) {
                 <small>{when(question.created_at)}</small>
                 {question.answer && (
                   <div className="emerson-answer">
-                    <EmersonAvatar size={32} />
+                    <EmersonAvatar size={32} animated={false} />
                     <div>
                       <p>{question.answer}</p>
                       <ListenButton text={question.answer} />

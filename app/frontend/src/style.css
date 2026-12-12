@@ -2621,6 +2621,23 @@ dialog.modal::backdrop,
   border-radius: 50%;
   background: var(--navy);
   object-fit: cover;
+  /* Troca de expressão sem piscar o layout: tamanho fixo + fade curto. */
+  animation: emerson-avatar-in 0.35s ease-out;
+}
+@keyframes emerson-avatar-in {
+  from {
+    opacity: 0.35;
+    transform: scale(0.96);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .emerson-avatar {
+    animation: none;
+  }
 }
 .emerson-suggestion {
   display: grid;

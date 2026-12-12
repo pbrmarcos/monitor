@@ -4,7 +4,13 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import * as client from "../api";
 import type { EmersonPanel } from "../api";
 import type { Monitor } from "../store";
-import { EmersonHome, freshness, SuggestionCard } from "./Emerson";
+import {
+  deriveAvatarState,
+  EmersonAvatar,
+  EmersonHome,
+  freshness,
+  SuggestionCard,
+} from "./Emerson";
 
 afterEach(() => {
   cleanup();
@@ -112,5 +118,71 @@ describe("Painel Emerson", () => {
     const late = panel();
     late.next_expected_at = new Date(Date.now() - 60000).toISOString();
     expect(freshness(late)).toContain("atrasada");
+  });
+});
+
+describe("Avatar animado do Emerson", () => {
+  it("mapeia estados reais para expressões, com prioridade", () => {
+    const base = {
+      waking: false,
+      transient: null,
+      working: false,
+      pendingQuestion: false,
+    } as const;
+    expect(deriveAvatarState(base)).toBe("idle");
+    expect(deriveAvatarState({ ...base, waking: true })).toBe("waking");
+    expect(deriveAvatarState({ ...base, pendingQuestion: true })).toBe(
+      "working",
+    );
+    expect(deriveAvatarState({ ...base, working: true, waking: true })).toBe(
+      "waking",
+    );
+    expect(
+      deriveAvatarState({ ...base, transient: "making", working: true }),
+    ).toBe("making");
+    expect(
+      deriveAvatarState({ ...base, transient: "milestone", waking: true }),
+    ).toBe("milestone");
+  });
+
+  it("mostra o GIF do estado pedido", () => {
+    render(<EmersonAvatar size={56} state="working" />);
+    const img = screen.getByAltText("Emerson") as HTMLImageElement;
+    expect(img.dataset.avatarState).toBe("working");
+    expect(img.src.startsWith("data:image/gif;base64,")).toBe(true);
+  });
+
+  it("em tamanho pequeno pode ficar estático", () => {
+    render(<EmersonAvatar size={32} state="idle" animated={false} />);
+    const img = screen.getByAltText("Emerson") as HTMLImageElement;
+    expect(img.dataset.avatarState).toBe("static");
+    expect(img.src.startsWith("data:image/gif")).toBe(false);
+  });
+
+  it("prefers-reduced-motion mostra o SVG estático", () => {
+    vi.stubGlobal(
+      "matchMedia",
+      vi.fn(() => ({
+        matches: true,
+        media: "(prefers-reduced-motion: reduce)",
+        addEventListener: vi.fn(),
+        removeEventListener: vi.fn(),
+      })),
+    );
+    render(<EmersonAvatar size={56} state="milestone" />);
+    const img = screen.getByAltText("Emerson") as HTMLImageElement;
+    expect(img.dataset.avatarState).toBe("static");
+    expect(img.src.startsWith("data:image/gif")).toBe(false);
+    vi.unstubAllGlobals();
+  });
+
+  it("na home ele acorda ao abrir", async () => {
+    vi.spyOn(client, "api").mockResolvedValue(panel() as never);
+    render(<EmersonHome m={monitor()} />);
+    await screen.findByText("Prioridades de agora");
+    const states = screen
+      .getAllByAltText("Emerson")
+      .map((img) => (img as HTMLImageElement).dataset.avatarState);
+    expect(states).toContain("waking");
   });
 });

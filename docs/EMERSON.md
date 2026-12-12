@@ -40,6 +40,27 @@ segundos enquanto houver pergunta aguardando resposta. Sem URL/token do
 relay, a ponte fica desligada e nada é chamado. Se o relay cair, o último
 briefing e as respostas já recebidas são mantidos.
 
+## Avatar animado
+
+O Emerson aparece com as mesmas expressões animadas do Muse (GIFs em
+loop embutidos como data URI em
+`app/frontend/src/assets/emerson-avatar-gifs.ts`, sem binário no
+repositório). A expressão segue o estado real do Monitor:
+
+| Estado                         | Quando                                                                                               |
+| ------------------------------ | ---------------------------------------------------------------------------------------------------- |
+| `waking` (acordando)           | Primeiros 5 segundos ao abrir a tela inicial ou a tela Emerson                                       |
+| `working` (trabalhando)        | Sincronizando, executando uma ação, ouvindo/transcrevendo áudio ou com pergunta aguardando o Emerson |
+| `making` (fazendo)             | Chegou briefing ou sugestão nova (por 5 segundos)                                                    |
+| `milestone` (comemorando)      | Resposta chegou ou você aceitou uma sugestão (por 5 segundos)                                        |
+| `idle` (olhando para os lados) | Todo o resto do tempo                                                                                |
+
+Prioridade: `milestone`/`making` > `waking` > `working` > `idle`. Nos
+cards de sugestão e na lista da conversa o avatar pequeno fica estático
+para não distrair; na última resposta da tela inicial ele fica em `idle`
+animado. Quem ativa **reduzir movimento** no sistema
+(`prefers-reduced-motion`) vê sempre o avatar estático em SVG.
+
 ## Latência esperada (honesta)
 
 O Emerson real responde **em minutos, não em segundos**: ele lê a fila na
@@ -68,20 +89,20 @@ começar só com o Emerson real e medir a latência na prática.
 
 ## Endpoints do relay
 
-| Quem | Endpoint | Uso |
-|---|---|---|
-| Emerson | `POST /emerson/briefing` | Publicar briefing/prioridades (idempotente por `briefing_id`) |
-| Monitor | `GET /emerson/briefing/latest` | Ler o briefing mais recente |
-| Emerson | `POST /emerson/suggestions` | Publicar card de sugestão |
-| Monitor | `GET /emerson/suggestions` | Ler sugestões |
-| Monitor | `POST /emerson/questions` | Enviar pergunta (idempotente por `question_id`) |
-| Emerson | `GET /emerson/questions/pending` | Listar perguntas aguardando |
-| Emerson | `POST /emerson/questions/{id}/answer` | Responder |
-| Monitor | `GET /emerson/questions` | Ler perguntas e respostas |
-| Monitor | `POST /emerson/email-summaries` | Enviar resumos sinalizados (lotes de até 20) |
-| Emerson | `GET /emerson/email-summaries/pending` | Listar resumos aguardando reanálise |
-| Emerson | `POST /emerson/email-summaries/{id}/review` | Devolver importância explicada |
-| Monitor | `GET /emerson/email-reviews` | Ler reanálises |
+| Quem    | Endpoint                                    | Uso                                                           |
+| ------- | ------------------------------------------- | ------------------------------------------------------------- |
+| Emerson | `POST /emerson/briefing`                    | Publicar briefing/prioridades (idempotente por `briefing_id`) |
+| Monitor | `GET /emerson/briefing/latest`              | Ler o briefing mais recente                                   |
+| Emerson | `POST /emerson/suggestions`                 | Publicar card de sugestão                                     |
+| Monitor | `GET /emerson/suggestions`                  | Ler sugestões                                                 |
+| Monitor | `POST /emerson/questions`                   | Enviar pergunta (idempotente por `question_id`)               |
+| Emerson | `GET /emerson/questions/pending`            | Listar perguntas aguardando                                   |
+| Emerson | `POST /emerson/questions/{id}/answer`       | Responder                                                     |
+| Monitor | `GET /emerson/questions`                    | Ler perguntas e respostas                                     |
+| Monitor | `POST /emerson/email-summaries`             | Enviar resumos sinalizados (lotes de até 20)                  |
+| Emerson | `GET /emerson/email-summaries/pending`      | Listar resumos aguardando reanálise                           |
+| Emerson | `POST /emerson/email-summaries/{id}/review` | Devolver importância explicada                                |
+| Monitor | `GET /emerson/email-reviews`                | Ler reanálises                                                |
 
 Repetir o mesmo identificador com o mesmo conteúdo é seguro; com conteúdo
 diferente, o relay responde 409.
