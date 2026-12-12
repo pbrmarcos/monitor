@@ -1,4 +1,4 @@
-"""Fila durável de formulários. Tokens de envio ficam SOMENTE nos servidores dos sites."""
+"""Fila durável de formulários e ponte Emerson. Tokens ficam SOMENTE nos servidores."""
 import json
 import os
 import secrets
@@ -12,7 +12,7 @@ from typing import Annotated
 from fastapi import FastAPI, Header, HTTPException, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 
 
 class Submission(BaseModel):
@@ -27,13 +27,96 @@ class Acknowledgement(BaseModel):
     ids: list[int] = Field(max_length=100)
 
 
-def create_app(database=None, app_token=None, site_tokens=None):
+class PriorityItem(BaseModel):
+    title: str = Field(min_length=1, max_length=200)
+    detail: str = Field(default='', max_length=1000)
+    area: str = Field(default='', max_length=100)
+    urgency: str = Field(default='normal', pattern=r'^(alta|normal|baixa)$')
+
+
+class Briefing(BaseModel):
+    """Briefing/prioridades publicados pelo Emerson (agente na nuvem)."""
+
+    briefing_id: str = Field(min_length=8, max_length=120, pattern=r'^[a-zA-Z0-9_-]+$')
+    title: str = Field(min_length=1, max_length=200)
+    summary: str = Field(default='', max_length=4000)
+    priorities: list[PriorityItem] = Field(default_factory=list, max_length=20)
+
+
+class QuestionInput(BaseModel):
+    question_id: str = Field(min_length=8, max_length=120, pattern=r'^[a-zA-Z0-9_-]+$')
+    text: str = Field(min_length=1, max_length=4000)
+
+    @field_validator('text')
+    @classmethod
+    def strip_text(cls, value):
+        value = value.strip()
+        if not value:
+            raise ValueError('Pergunta vazia.')
+        return value
+
+
+class SuggestionInput(BaseModel):
+    """Card de sugestão do Emerson; aceitar/recusar acontece no Monitor."""
+
+    suggestion_id: str = Field(min_length=8, max_length=120, pattern=r'^[a-zA-Z0-9_-]+$')
+    title: str = Field(min_length=1, max_length=200)
+    detail: str = Field(default='', max_length=2000)
+    area: str = Field(default='profissional', pattern=r'^(pessoal|profissional|ambos)$')
+    kind: str = Field(default='compromisso', pattern=r'^(compromisso|demanda|ambos)$')
+    front_id: int | None = Field(default=None, ge=1, le=4)
+    starts_at: str | None = Field(default=None, max_length=40)
+    ends_at: str | None = Field(default=None, max_length=40)
+
+
+class EmailSummary(BaseModel):
+    """Resumo sinalizado pela triagem local (Qwen). Nunca corpo completo nem credenciais."""
+
+    summary_id: str = Field(min_length=8, max_length=120, pattern=r'^[a-zA-Z0-9_-]+$')
+    account_label: str = Field(default='', max_length=200)
+    front_id: int | None = Field(default=None, ge=1, le=4)
+    sender: str = Field(default='', max_length=300)
+    subject: str = Field(default='', max_length=300)
+    received_at: str | None = Field(default=None, max_length=40)
+    qwen_importance: str = Field(default='revisar', pattern=r'^(acao|importante|revisar|info)$')
+    qwen_summary: str = Field(default='', max_length=1000)
+    suggested_action: str | None = Field(default=None, max_length=500)
+
+
+class EmailSummaryBatch(BaseModel):
+    items: list[EmailSummary] = Field(max_length=20)  # cabe no limite de corpo de 64 KB
+
+
+class EmailReviewInput(BaseModel):
+    importance: str = Field(pattern=r'^(acao|importante|revisar|info)$')
+    explanation: str = Field(min_length=1, max_length=2000)
+    area: str = Field(default='profissional', pattern=r'^(pessoal|profissional|ambos)$')
+
+
+class AnswerInput(BaseModel):
+    text: str = Field(min_length=1, max_length=10000)
+
+    @field_validator('text')
+    @classmethod
+    def strip_text(cls, value):
+        value = value.strip()
+        if not value:
+            raise ValueError('Resposta vazia.')
+        return value
+
+
+def create_app(database=None, app_token=None, site_tokens=None, emerson_token=None):
     database = Path(database or os.environ.get('RELAY_DB', '/data/relay.db'))
     app_token = app_token or os.environ.get('RELAY_APP_TOKEN', '')
     site_tokens = site_tokens or json.loads(os.environ.get('RELAY_SITE_TOKENS', '{}'))
+    # Opcional: sem RELAY_EMERSON_TOKEN a ponte Emerson fica desligada (503) e
+    # o relay de formulários continua funcionando como antes.
+    emerson_token = emerson_token if emerson_token is not None else os.environ.get('RELAY_EMERSON_TOKEN', '')
     if len(app_token) < 32 or not site_tokens or any(not str(k).isdigit() or int(k) < 1 or not isinstance(v, str) or len(v) < 32 for k, v in site_tokens.items()):
         raise RuntimeError('Configure tokens distintos com pelo menos 32 caracteres e IDs numéricos dos sites.')
-    tokens = [app_token, *site_tokens.values()]
+    if emerson_token and len(emerson_token) < 32:
+        raise RuntimeError('RELAY_EMERSON_TOKEN precisa ter pelo menos 32 caracteres.')
+    tokens = [app_token, *site_tokens.values(), *([emerson_token] if emerson_token else [])]
     if len(set(tokens)) != len(tokens):
         raise RuntimeError('Cada credencial precisa ser diferente.')
     database.parent.mkdir(parents=True, exist_ok=True)
@@ -51,6 +134,10 @@ def create_app(database=None, app_token=None, site_tokens=None):
     with connect() as db:
         db.execute('PRAGMA journal_mode=WAL')
         db.execute('CREATE TABLE IF NOT EXISTS events (id INTEGER PRIMARY KEY AUTOINCREMENT, site_id INTEGER NOT NULL, submission_id TEXT NOT NULL, payload TEXT NOT NULL, received_at TEXT NOT NULL DEFAULT (strftime(\'%Y-%m-%dT%H:%M:%fZ\',\'now\')), acked INTEGER NOT NULL DEFAULT 0, UNIQUE(site_id,submission_id))')
+        db.execute('CREATE TABLE IF NOT EXISTS emerson_briefings (id INTEGER PRIMARY KEY AUTOINCREMENT, briefing_id TEXT NOT NULL UNIQUE, payload TEXT NOT NULL, created_at TEXT NOT NULL DEFAULT (strftime(\'%Y-%m-%dT%H:%M:%fZ\',\'now\')))')
+        db.execute('CREATE TABLE IF NOT EXISTS emerson_questions (id INTEGER PRIMARY KEY AUTOINCREMENT, question_id TEXT NOT NULL UNIQUE, text TEXT NOT NULL, answer TEXT, created_at TEXT NOT NULL DEFAULT (strftime(\'%Y-%m-%dT%H:%M:%fZ\',\'now\')), answered_at TEXT)')
+        db.execute('CREATE TABLE IF NOT EXISTS emerson_suggestions (id INTEGER PRIMARY KEY AUTOINCREMENT, suggestion_id TEXT NOT NULL UNIQUE, payload TEXT NOT NULL, created_at TEXT NOT NULL DEFAULT (strftime(\'%Y-%m-%dT%H:%M:%fZ\',\'now\')))')
+        db.execute('CREATE TABLE IF NOT EXISTS emerson_email_summaries (id INTEGER PRIMARY KEY AUTOINCREMENT, summary_id TEXT NOT NULL UNIQUE, payload TEXT NOT NULL, review TEXT, created_at TEXT NOT NULL DEFAULT (strftime(\'%Y-%m-%dT%H:%M:%fZ\',\'now\')), reviewed_at TEXT)')
     app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
     rate_lock = threading.Lock()
     rate = {}
@@ -75,7 +162,7 @@ def create_app(database=None, app_token=None, site_tokens=None):
 
     @app.exception_handler(RequestValidationError)
     async def validation(request, error):
-        return JSONResponse({'detail': 'Dados do formulário inválidos.'}, status_code=422)
+        return JSONResponse({'detail': 'Dados inválidos.'}, status_code=422)
 
     @app.get('/health')
     def health():
@@ -117,5 +204,161 @@ def create_app(database=None, app_token=None, site_tokens=None):
         authorize(authorization, app_token)
         with connect() as db:
             db.executemany('UPDATE events SET acked=1 WHERE id=?', [(identifier,) for identifier in payload.ids])
+
+    # ---- Ponte Emerson ---------------------------------------------------
+    # Emerson (nuvem) usa RELAY_EMERSON_TOKEN; o Monitor usa o token do
+    # aplicativo. Conversa assíncrona: pergunta entra na fila, a resposta
+    # aparece quando o Emerson responder e o Monitor sincronizar.
+
+    def authorize_emerson(value):
+        if not emerson_token:
+            raise HTTPException(503, 'Ponte Emerson não configurada neste relay.')
+        authorize(value, emerson_token)
+
+    def authorize_app(value):
+        if not emerson_token:
+            raise HTTPException(503, 'Ponte Emerson não configurada neste relay.')
+        authorize(value, app_token)
+
+    def question_out(row):
+        return {'id': row['id'], 'question_id': row['question_id'], 'text': row['text'],
+                'answer': row['answer'], 'created_at': row['created_at'], 'answered_at': row['answered_at']}
+
+    @app.post('/emerson/briefing', status_code=202)
+    def publish_briefing(payload: Briefing, authorization: Annotated[str | None, Header()] = None):
+        authorize_emerson(authorization)
+        with connect() as db:
+            db.execute('INSERT OR IGNORE INTO emerson_briefings(briefing_id,payload) VALUES (?,?)',
+                       (payload.briefing_id, payload.model_dump_json()))
+            row = db.execute('SELECT id,payload,created_at FROM emerson_briefings WHERE briefing_id=?',
+                             (payload.briefing_id,)).fetchone()
+            if json.loads(row['payload']) != payload.model_dump():
+                raise HTTPException(409, 'Este identificador já foi usado por outro briefing.')
+        return {'accepted': True, 'id': row['id'], 'created_at': row['created_at']}
+
+    @app.get('/emerson/briefing/latest')
+    def latest_briefing(authorization: Annotated[str | None, Header()] = None):
+        authorize_app(authorization)
+        with connect() as db:
+            row = db.execute('SELECT id,payload,created_at FROM emerson_briefings ORDER BY id DESC LIMIT 1').fetchone()
+        if not row:
+            return None
+        return {'id': row['id'], 'created_at': row['created_at'], **json.loads(row['payload'])}
+
+    @app.post('/emerson/questions', status_code=202)
+    def ask_question(payload: QuestionInput, authorization: Annotated[str | None, Header()] = None):
+        authorize_app(authorization)
+        with rate_lock:
+            minute = int(time.time() // 60)
+            stamp, count = rate.get('emerson-questions', (minute, 0))
+            count = count if stamp == minute else 0
+            if count >= 30:
+                raise HTTPException(429, 'Limite de perguntas atingido.', headers={'Retry-After': '60'})
+            rate['emerson-questions'] = (minute, count + 1)
+        with connect() as db:
+            db.execute('INSERT OR IGNORE INTO emerson_questions(question_id,text) VALUES (?,?)',
+                       (payload.question_id, payload.text))
+            row = db.execute('SELECT * FROM emerson_questions WHERE question_id=?', (payload.question_id,)).fetchone()
+            if row['text'] != payload.text:
+                raise HTTPException(409, 'Este identificador já foi usado por outra pergunta.')
+        return question_out(row)
+
+    @app.get('/emerson/questions/pending')
+    def pending_questions(authorization: Annotated[str | None, Header()] = None):
+        authorize_emerson(authorization)
+        with connect() as db:
+            rows = db.execute('SELECT * FROM emerson_questions WHERE answer IS NULL ORDER BY id LIMIT 100').fetchall()
+        return [question_out(row) for row in rows]
+
+    @app.post('/emerson/questions/{question_id}/answer')
+    def answer_question(question_id: str, payload: AnswerInput, authorization: Annotated[str | None, Header()] = None):
+        authorize_emerson(authorization)
+        with connect() as db:
+            row = db.execute('SELECT * FROM emerson_questions WHERE question_id=?', (question_id,)).fetchone()
+            if not row:
+                raise HTTPException(404, 'Pergunta não encontrada.')
+            if row['answer'] is not None and row['answer'] != payload.text:
+                raise HTTPException(409, 'Esta pergunta já foi respondida.')
+            if row['answer'] is None:
+                db.execute("UPDATE emerson_questions SET answer=?, answered_at=strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE question_id=?",
+                           (payload.text, question_id))
+                row = db.execute('SELECT * FROM emerson_questions WHERE question_id=?', (question_id,)).fetchone()
+        return question_out(row)
+
+    @app.get('/emerson/questions')
+    def list_questions(authorization: Annotated[str | None, Header()] = None):
+        authorize_app(authorization)
+        with connect() as db:
+            rows = db.execute('SELECT * FROM emerson_questions ORDER BY id DESC LIMIT 100').fetchall()
+        return [question_out(row) for row in rows]
+
+    @app.post('/emerson/suggestions', status_code=202)
+    def publish_suggestion(payload: SuggestionInput, authorization: Annotated[str | None, Header()] = None):
+        authorize_emerson(authorization)
+        with connect() as db:
+            db.execute('INSERT OR IGNORE INTO emerson_suggestions(suggestion_id,payload) VALUES (?,?)',
+                       (payload.suggestion_id, payload.model_dump_json()))
+            row = db.execute('SELECT id,payload,created_at FROM emerson_suggestions WHERE suggestion_id=?',
+                             (payload.suggestion_id,)).fetchone()
+            if json.loads(row['payload']) != payload.model_dump():
+                raise HTTPException(409, 'Este identificador já foi usado por outra sugestão.')
+        return {'accepted': True, 'id': row['id'], 'created_at': row['created_at']}
+
+    @app.get('/emerson/suggestions')
+    def list_suggestions(authorization: Annotated[str | None, Header()] = None):
+        authorize_app(authorization)
+        with connect() as db:
+            rows = db.execute('SELECT id,payload,created_at FROM emerson_suggestions ORDER BY id DESC LIMIT 100').fetchall()
+        return [{'id': r['id'], 'created_at': r['created_at'], **json.loads(r['payload'])} for r in rows]
+
+    def summary_out(row):
+        return {'id': row['id'], 'created_at': row['created_at'], 'reviewed_at': row['reviewed_at'],
+                **json.loads(row['payload']),
+                'review': json.loads(row['review']) if row['review'] else None}
+
+    @app.post('/emerson/email-summaries', status_code=202)
+    def submit_summaries(payload: EmailSummaryBatch, authorization: Annotated[str | None, Header()] = None):
+        authorize_app(authorization)
+        accepted = 0
+        with connect() as db:
+            for item in payload.items:
+                existing = db.execute('SELECT payload FROM emerson_email_summaries WHERE summary_id=?',
+                                      (item.summary_id,)).fetchone()
+                if existing and json.loads(existing['payload']) != item.model_dump():
+                    raise HTTPException(409, 'Este identificador já foi usado por outro resumo.')
+                if not existing:
+                    db.execute('INSERT INTO emerson_email_summaries(summary_id,payload) VALUES (?,?)',
+                               (item.summary_id, item.model_dump_json()))
+                    accepted += 1
+        return {'accepted': accepted}
+
+    @app.get('/emerson/email-summaries/pending')
+    def pending_summaries(authorization: Annotated[str | None, Header()] = None):
+        authorize_emerson(authorization)
+        with connect() as db:
+            rows = db.execute('SELECT * FROM emerson_email_summaries WHERE review IS NULL ORDER BY id LIMIT 100').fetchall()
+        return [summary_out(row) for row in rows]
+
+    @app.post('/emerson/email-summaries/{summary_id}/review')
+    def review_summary(summary_id: str, payload: EmailReviewInput, authorization: Annotated[str | None, Header()] = None):
+        authorize_emerson(authorization)
+        with connect() as db:
+            row = db.execute('SELECT * FROM emerson_email_summaries WHERE summary_id=?', (summary_id,)).fetchone()
+            if not row:
+                raise HTTPException(404, 'Resumo não encontrado.')
+            if row['review'] and json.loads(row['review']) != payload.model_dump():
+                raise HTTPException(409, 'Este resumo já foi reanalisado.')
+            if not row['review']:
+                db.execute("UPDATE emerson_email_summaries SET review=?, reviewed_at=strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE summary_id=?",
+                           (payload.model_dump_json(), summary_id))
+                row = db.execute('SELECT * FROM emerson_email_summaries WHERE summary_id=?', (summary_id,)).fetchone()
+        return summary_out(row)
+
+    @app.get('/emerson/email-reviews')
+    def list_reviews(authorization: Annotated[str | None, Header()] = None):
+        authorize_app(authorization)
+        with connect() as db:
+            rows = db.execute('SELECT * FROM emerson_email_summaries WHERE review IS NOT NULL ORDER BY id DESC LIMIT 100').fetchall()
+        return [summary_out(row) for row in rows]
 
     return app

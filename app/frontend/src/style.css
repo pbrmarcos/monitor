@@ -2476,3 +2476,200 @@ dialog.modal::backdrop,
   color: var(--muted);
   font-size: var(--text-small);
 }
+
+/* Ponte Emerson */
+.emerson-priorities {
+  display: grid;
+  gap: var(--s3);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  counter-reset: emerson-priority;
+}
+.emerson-priorities li {
+  padding: var(--s4);
+  border: 1px solid var(--border);
+  border-left: 3px solid var(--cyan);
+  border-radius: var(--radius-control);
+  background: var(--surface);
+}
+.emerson-priorities small,
+.emerson-question small {
+  color: var(--muted);
+  font-size: var(--text-caption);
+}
+.emerson-priorities p,
+.emerson-question p {
+  margin: var(--s2) 0 0;
+  font-size: var(--text-body);
+  line-height: 1.55;
+}
+.emerson-question {
+  padding: var(--s4) 0;
+  border-top: 1px solid var(--divider);
+}
+.emerson-question:first-child {
+  border-top: 0;
+  padding-top: 0;
+}
+
+/* Home: Emerson + calendário semanal (calendário ~40% da largura) */
+.home-top {
+  display: grid;
+  grid-template-columns: minmax(0, 3fr) minmax(0, 2fr);
+  gap: var(--s5);
+  align-items: start;
+  margin-bottom: var(--s5);
+}
+@media (max-width: 1100px) {
+  .home-top {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+.week-calendar {
+  display: grid;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+  gap: var(--s1);
+  padding: var(--s3) var(--s4) var(--s4);
+}
+.week-day {
+  display: grid;
+  align-content: start;
+  gap: var(--s1);
+  min-height: 132px;
+  padding: var(--s2);
+  border: 1px solid var(--divider);
+  border-radius: var(--radius-control);
+  background: var(--bg);
+}
+.week-day.today {
+  border-color: var(--cyan);
+  background: var(--surface);
+}
+.week-day header {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  color: var(--muted);
+  font-size: var(--text-caption);
+  text-transform: capitalize;
+}
+.week-day header strong {
+  color: var(--navy);
+  font-size: var(--text-subtitle);
+}
+.week-item {
+  display: grid;
+  gap: 0;
+  height: auto;
+  min-height: 36px;
+  padding: var(--s1) var(--s2);
+  border: 1px solid var(--border);
+  border-left: 3px solid var(--cyan);
+  border-radius: var(--radius-chip);
+  background: var(--surface);
+  color: var(--navy);
+  font-size: var(--text-caption);
+  font-weight: 500;
+  text-align: left;
+  overflow-wrap: anywhere;
+}
+.week-item.demand {
+  border-left-color: var(--navy);
+}
+.week-item small {
+  color: var(--muted);
+  font-size: var(--text-caption);
+}
+.week-empty {
+  color: var(--muted);
+  font-size: var(--text-caption);
+}
+.projects-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--s5);
+  padding: 0 var(--s5) var(--s5);
+}
+@media (max-width: 1100px) {
+  .projects-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+.projects-grid h3 {
+  display: flex;
+  align-items: center;
+  gap: var(--s2);
+  margin: 0;
+}
+.emerson-head {
+  display: flex;
+  align-items: center;
+  gap: var(--s4);
+}
+.emerson-head > div {
+  display: grid;
+  gap: var(--s1);
+}
+.emerson-head small {
+  color: var(--muted);
+  font-size: var(--text-small);
+}
+.emerson-avatar {
+  flex-shrink: 0;
+  border: 2px solid var(--cyan);
+  border-radius: 50%;
+  background: var(--navy);
+  object-fit: cover;
+}
+.emerson-suggestion {
+  display: grid;
+  gap: var(--s3);
+  padding: var(--s4);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-card);
+  background: var(--surface);
+}
+.emerson-suggestion-head {
+  display: flex;
+  align-items: center;
+  gap: var(--s3);
+}
+.emerson-suggestion-head > div {
+  display: grid;
+  flex: 1;
+  min-width: 0;
+}
+.emerson-suggestion-head small {
+  color: var(--muted);
+  font-size: var(--text-caption);
+}
+.emerson-suggestion p {
+  margin: 0;
+  font-size: var(--text-body);
+  line-height: 1.55;
+}
+.emerson-answer {
+  display: flex;
+  gap: var(--s3);
+  align-items: flex-start;
+}
+.emerson-answer small {
+  color: var(--muted);
+  font-size: var(--text-caption);
+}
+.emerson-answer p {
+  margin: var(--s1) 0 0;
+  font-size: var(--text-body);
+  line-height: 1.55;
+}
+.emerson-cadence {
+  display: flex;
+  align-items: center;
+  gap: var(--s2);
+  font-size: var(--text-small);
+  color: var(--muted);
+}
+.emerson-cadence select {
+  width: auto;
+}

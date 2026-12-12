@@ -93,7 +93,7 @@ async function prepare(file: File): Promise<Prepared> {
 
 type Phase = "idle" | "recording" | "transcribing";
 /** Grava a voz no próprio aplicativo e transcreve com o modelo local do backend. */
-function useDictation(onText: (text: string) => void, onProblem: (text: string) => void) {
+export function useDictation(onText: (text: string) => void, onProblem: (text: string) => void) {
   const [phase, setPhase] = useState<Phase>("idle");
   const [seconds, setSeconds] = useState(0);
   const recorder = useRef<MediaRecorder | null>(null);

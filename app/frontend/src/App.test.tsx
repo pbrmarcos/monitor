@@ -328,7 +328,8 @@ describe("Monitor interface", () => {
     render(<App />);
     await user.click(await screen.findByText("Explorar demonstração"));
     await user.click(screen.getByRole("button", { name: "Nextlink" }));
-    expect(screen.getByText("Revisar briefing do projeto")).toBeInTheDocument();
+    // Aparece na central de prioridades e no calendário semanal.
+    expect(screen.getAllByText("Revisar briefing do projeto").length).toBeGreaterThan(0);
     expect(
       screen.queryByText("Preparar proposta para Ana"),
     ).not.toBeInTheDocument();
