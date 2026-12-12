@@ -34,6 +34,7 @@ export const pages = [
   "Redes sociais",
   "Arquivos",
   "Assistente",
+  "Emerson",
   "Configurações",
 ] as const;
 export type Page = (typeof pages)[number];

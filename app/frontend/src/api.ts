@@ -94,6 +94,67 @@ export type Storage = {
   suggestion: string;
 };
 export type Ollama = { available: boolean; models: string[] };
+export type EmersonPriority = {
+  title: string;
+  detail: string;
+  area: string;
+  urgency: string;
+};
+export type EmersonBriefing = {
+  id: number;
+  briefing_id: string;
+  title: string;
+  summary: string;
+  priorities: EmersonPriority[];
+  published_at: string;
+  synced_at: string;
+};
+export type EmersonQuestion = {
+  id: number;
+  question_id: string;
+  text: string;
+  answer: string | null;
+  status: string;
+  created_at: string;
+  answered_at: string | null;
+};
+export type EmersonSuggestion = {
+  id: number;
+  suggestion_id: string;
+  title: string;
+  detail: string;
+  area: string;
+  kind: string;
+  front_id: number | null;
+  starts_at: string | null;
+  ends_at: string | null;
+  status: string;
+  reminder_id: number | null;
+  demand_id: number | null;
+  created_at: string;
+};
+export type EmersonEmailReview = {
+  id: number;
+  email_id: number;
+  subject: string;
+  sender: string;
+  qwen_importance: string | null;
+  importance: string | null;
+  explanation: string;
+  area: string;
+  reviewed_at: string | null;
+};
+export type EmersonPanel = {
+  configured: boolean;
+  status: string;
+  last_sync: string;
+  cadence_hours: number;
+  next_expected_at: string | null;
+  briefing: EmersonBriefing | null;
+  questions: EmersonQuestion[];
+  suggestions: EmersonSuggestion[];
+  email_reviews: EmersonEmailReview[];
+};
 export type AppSettings = {
   model: string;
   priority_senders: string[];

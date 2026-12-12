@@ -33,6 +33,7 @@ import { Sites } from "./pages/Sites";
 import { Overview } from "./pages/Overview";
 import { SettingsPage } from "./pages/SettingsPage";
 import { Reminders } from "./pages/Reminders";
+import { Emerson } from "./pages/Emerson";
 import {
   HistoryEvent,
   isClosed,
@@ -85,6 +86,11 @@ const nav: Record<Page, { icon: typeof Mail; title: string; lead: string }> = {
     icon: MessageSquare,
     title: "Pense junto com seu assistente.",
     lead: "Um espaço para conversar, explorar ideias e tirar dúvidas sobre qualquer assunto com sua IA local.",
+  },
+  Emerson: {
+    icon: Sparkles,
+    title: "Seu dia, priorizado pelo Emerson.",
+    lead: "Briefing, prioridades e perguntas para o seu agente pessoal.",
   },
   Configurações: {
     icon: Settings,
@@ -329,6 +335,7 @@ export default function App() {
               {m.page === "Redes sociais" && <Social m={m} />}
               {m.page === "Arquivos" && <Files m={m} />}
               {m.page === "Assistente" && <AssistantPage a={assistant} />}
+              {m.page === "Emerson" && <Emerson m={m} />}
               {m.page === "Configurações" && <SettingsPage m={m} />}
             </>
           )}

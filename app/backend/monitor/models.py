@@ -380,6 +380,62 @@ class ReminderCalendarLink(SQLModel, table=True):
     synced_at: datetime | None = None
 
 
+class EmersonBriefing(SQLModel, table=True):
+    """Briefing/prioridades do Emerson (nuvem), sincronizados do relay. Só leitura local."""
+    __table_args__ = {'sqlite_autoincrement': True}
+    id: int | None = Field(default=None, primary_key=True)
+    source_key: str = Field(unique=True)  # hash da URL do relay + briefing_id
+    briefing_id: str
+    title: str
+    summary: str = ''
+    priorities: str = '[]'  # JSON: [{title, detail, area, urgency}]
+    published_at: datetime
+    synced_at: datetime = Field(default_factory=now)
+
+
+class EmersonQuestion(SQLModel, table=True):
+    """Pergunta ao Emerson via relay; a resposta chega na sincronização seguinte."""
+    __table_args__ = {'sqlite_autoincrement': True}
+    id: int | None = Field(default=None, primary_key=True)
+    question_id: str = Field(unique=True)
+    text: str
+    answer: str | None = None
+    status: str = Field(default='aguardando_envio', index=True)  # aguardando_envio | aguardando_resposta | respondida
+    created_at: datetime = Field(default_factory=now)
+    answered_at: datetime | None = None
+
+
+class EmersonSuggestion(SQLModel, table=True):
+    """Card de sugestão do Emerson; aceitar cria compromisso/demanda, recusar arquiva."""
+    __table_args__ = {'sqlite_autoincrement': True}
+    id: int | None = Field(default=None, primary_key=True)
+    source_key: str = Field(unique=True)
+    suggestion_id: str
+    title: str
+    detail: str = ''
+    area: str = 'profissional'  # pessoal | profissional | ambos
+    kind: str = 'compromisso'  # compromisso | demanda | ambos
+    front_id: int | None = None
+    starts_at: datetime | None = None
+    ends_at: datetime | None = None
+    status: str = Field(default='pendente', index=True)  # pendente | aceita | recusada
+    reminder_id: int | None = None
+    demand_id: int | None = None
+    created_at: datetime = Field(default_factory=now)
+
+
+class EmersonEmailReview(SQLModel, table=True):
+    """Resumo sinalizado pela Qwen enviado ao Emerson e sua reanálise de importância."""
+    id: int | None = Field(default=None, primary_key=True)
+    email_id: int = Field(unique=True, index=True)
+    summary_id: str = Field(unique=True)
+    sent_at: datetime | None = None
+    importance: str | None = None  # acao | importante | revisar | info
+    explanation: str = ''
+    area: str = ''
+    reviewed_at: datetime | None = None
+
+
 class AssistantAction(SQLModel, table=True):
     __table_args__ = {'sqlite_autoincrement': True}
     id: int | None = Field(default=None, primary_key=True)

@@ -1,13 +1,13 @@
-# Relay de formulários
+# Relay de formulários e ponte Emerson
 
-Fila FastAPI + SQLite para receber contatos enquanto o PC está desligado. Não envia e-mails. Preserve o handler de e-mail dos sites como caminho independente.
+Fila FastAPI + SQLite para receber contatos enquanto o PC está desligado e para a [ponte Emerson](../docs/EMERSON.md) (briefing, sugestões, perguntas e resumos de e-mail). Não envia e-mails. Preserve o handler de e-mail dos sites como caminho independente.
 
 ## Instalação no VPS / Coolify
 
 1. No Monitor, cadastre os quatro sites em **Sites**. Os IDs numéricos aparecem nos cartões: não são os números das frentes.
 2. Gere cinco tokens independentes com `python -c "import secrets; print(secrets.token_urlsafe(32))"`: um do aplicativo e um por site. Não publique os tokens no GitHub nem no JavaScript da página.
 3. Configure no Coolify: diretório de build `relay`, Dockerfile `Dockerfile`, porta interna `8000`, domínio HTTPS, volume persistente `/data` pertencente ao UID `10001`. Healthcheck HTTP em `/health`.
-4. Configure as variáveis privadas `RELAY_APP_TOKEN` e `RELAY_SITE_TOKENS`. A segunda é um JSON com IDs e tokens: `{"1":"TOKEN_DO_SITE_1","2":"TOKEN_DO_SITE_2"}`. Ajuste os IDs reais; tokens precisam ter no mínimo 32 caracteres e ser todos diferentes.
+4. Configure as variáveis privadas `RELAY_APP_TOKEN`, `RELAY_SITE_TOKENS` e, para a ponte Emerson, `RELAY_EMERSON_TOKEN` (token próprio do agente na nuvem; sem ele os endpoints `/emerson/*` ficam desligados com 503). A segunda é um JSON com IDs e tokens: `{"1":"TOKEN_DO_SITE_1","2":"TOKEN_DO_SITE_2"}`. Ajuste os IDs reais; tokens precisam ter no mínimo 32 caracteres e ser todos diferentes.
 5. Em **Sites → Formulários**, informe o endereço HTTPS e o token **do aplicativo**, guardado no cofre do Windows. Use **Coletar agora** para conferir.
 
 Alternativa Docker Compose: defina as duas variáveis no ambiente privado e execute `docker compose up -d --build` dentro de `relay/`. O Compose expõe apenas `127.0.0.1:8090`; publique por um proxy HTTPS. Não habilite várias réplicas com o mesmo SQLite. O limite de 30 envios/minuto/site é por processo e reinicia junto com ele; aplique também limites no proxy público. Use um único worker.

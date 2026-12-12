@@ -23,7 +23,7 @@ from sqlalchemy import text
 from sqlalchemy.schema import CreateTable, CreateIndex
 from sqlmodel import Session, SQLModel, create_engine, select
 
-from . import ai, replies, voice as voice_module, assistant, gcal, inbox, mail, prefs, social, storage, reminders, agenda_api, sites, forms
+from . import ai, replies, voice as voice_module, assistant, gcal, inbox, mail, prefs, social, storage, reminders, agenda_api, sites, forms, emerson
 from .models import AiJob, Demand, Email, EmailAccount, EmailAnalysis, EmailDraft, EmailStyle, SentEmail, Event, Setting, Suggestion, as_utc, now
 from .models import Conversation, ChatTurn, AssistantRule, Reminder
 from .secrets_store import KeyringStore, MemoryStore, SecretError
@@ -141,7 +141,7 @@ def migrate(engine):
         for name in ('source_markdown', 'source_name'):
             if name not in skill_columns:
                 connection.execute(text(f"ALTER TABLE assistantskill ADD COLUMN {name} VARCHAR NOT NULL DEFAULT ''"))
-        for version in (1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12):  # 12: múltiplos rascunhos estruturados
+        for version in (1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13):  # 13: ponte Emerson (briefings e perguntas)
             connection.execute(text('INSERT OR IGNORE INTO schema_migrations VALUES (:v)'), {'v': version})
 
 
@@ -259,6 +259,7 @@ def create_app(data_dir: Path | None = None, token: str | None = None, demo: boo
                 scheduler.add_job(model_runtime.launch, IntervalTrigger(minutes=10), next_run_time=start, id='model-preload')
                 scheduler.add_job(lambda: sites.check_all(engine), IntervalTrigger(minutes=2), next_run_time=start + timedelta(seconds=2))
                 scheduler.add_job(lambda: forms.sync(engine, vault), IntervalTrigger(minutes=1), next_run_time=start + timedelta(seconds=4))
+                scheduler.add_job(lambda: emerson.sync(engine, vault), IntervalTrigger(minutes=1), next_run_time=start + timedelta(seconds=6))
                 scheduler.add_job(lambda: inbox.sync_all(engine, vault, connector), IntervalTrigger(minutes=2), next_run_time=start)
                 scheduler.add_job(lambda: inbox.process_queue(engine), IntervalTrigger(seconds=20), next_run_time=start)
                 scheduler.add_job(learn_writing, IntervalTrigger(minutes=30), next_run_time=start + timedelta(seconds=45))
@@ -282,6 +283,7 @@ def create_app(data_dir: Path | None = None, token: str | None = None, demo: boo
     app.include_router(agenda_api.router(engine, session, demo))
     app.include_router(sites.router(engine, session, demo))
     app.include_router(forms.router(engine, session, vault, demo))
+    app.include_router(emerson.router(engine, session, vault, demo))
     app.include_router(social.router(engine, session, vault, demo))
     app.include_router(replies.router(engine, session, vault, connector, demo))
     app.include_router(voice_module.router(voice, session, demo))
