@@ -71,7 +71,9 @@ def create_comment_demand(db, comment, profile, automatic=False):
         db.add(Event(demand_id=demand.id, description='Demanda criada de comentário do Instagram por ' + ('regra comercial automática.' if automatic else 'confirmação do usuário.')))
         if not db.exec(select(Notice).where(Notice.key == origin)).first():
             db.add(Notice(key=origin, kind='instagram', title=f'Comentário de @{comment.author}',
-                          body='Novo pedido comercial recebido pelo Instagram.', demand_id=demand.id))
+                          body='Novo pedido comercial recebido pelo Instagram.', demand_id=demand.id,
+                          severity='importante', front_id=profile.front_id,
+                          source_type='demand', source_ref=str(demand.id), action_page='Demandas'))
     comment.demand_id, comment.status = demand.id, 'demanda'
     db.add(comment)
     return demand

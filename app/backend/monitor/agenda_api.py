@@ -1,11 +1,16 @@
 """Agenda: lembretes, configurações e agenda unificada editável.
 
-A agenda unificada (GET /agenda/events) junta três origens numa lista só,
-cada item com um `ref` estável ('event:1', 'reminder:2', 'demand:3'):
+A agenda unificada (GET /agenda/events) junta quatro origens numa lista só,
+cada item com um `ref` estável ('event:1', 'reminder:2', 'demand:3', 'google:<id>'):
 
 - AgendaEvent: compromisso de verdade (frentes de trabalho 1-4 e pessoais >=101);
 - Reminder pendente/disparado: tarefa/lembrete com hora;
-- Demand com `due`: prazo do Kanban, exibido como dia inteiro (all_day).
+- Demand com `due`: prazo do Kanban, exibido como dia inteiro (all_day);
+- Google Agenda (source='google', read_only): compromissos da agenda principal
+  da conta conectada, lidos de volta sem duplicar os eventos do Monitor.
+  Editar/excluir/concluir/duplicar um item do Google responde 409: a edição
+  continua no Google nesta versão. Sem conta ou com erro de leitura, os itens
+  locais seguem na lista e o estado vai em `google` na resposta.
 
 Regras para não duplicar na tela:
 1. Lembrete com o mesmo origin_key de um AgendaEvent (ex.: compromisso aceito
@@ -30,7 +35,7 @@ from pydantic import BaseModel, Field, field_validator, model_validator
 from sqlmodel import Session, select
 from sqlalchemy import text
 
-from . import reminders
+from . import gcal, notifications as notification_center, reminders
 from .models import AgendaEvent, Demand, Reminder, Notice, Setting, as_utc, now
 
 WEEKDAYS_PT = ('segunda-feira', 'terça-feira', 'quarta-feira', 'quinta-feira',
@@ -132,6 +137,8 @@ def unified_events(db, start=None, end=None):
 
 def parse_ref(ref):
     source, _, identifier = (ref or '').partition(':')
+    if source == 'google':
+        raise HTTPException(409, 'Compromisso do Google Agenda é somente leitura no Monitor. Edite no Google Agenda.')
     if source not in ('event', 'reminder', 'demand') or not identifier.isdigit():
         raise HTTPException(404, 'Item da agenda não encontrado.')
     return source, int(identifier)
@@ -371,7 +378,7 @@ class UiSettingsInput(BaseModel):
         return self
 
 
-def router(engine, session, demo):
+def router(engine, session, demo, vault=None):
     api = APIRouter()
 
     @api.get('/agenda/settings')
@@ -412,8 +419,20 @@ def router(engine, session, demo):
     @api.get('/agenda/events')
     def list_events(start: datetime | None = None, end: datetime | None = None,
                     db: Session = Depends(session)):
-        return {'events': unified_events(db, _aware(start), _aware(end)),
-                'settings': ui_settings(db)}
+        start, end = _aware(start), _aware(end)
+        entries = unified_events(db, start, end)
+        google = {'connected': False, 'email': '', 'error': '', 'read_only': True, 'count': 0}
+        if not demo and vault is not None:
+            read = gcal.list_events(engine, vault, start, end,
+                                    reminders.settings(db)['timezone'])
+            google = {'connected': read['connected'], 'email': read['email'],
+                      'error': read['error'], 'read_only': True,
+                      'count': len(read['events'])}
+            entries += [e for e in read['events']
+                        if (start is None or e['ends_at'] > start)
+                        and (end is None or e['starts_at'] < end)]
+            entries.sort(key=lambda e: (e['starts_at'], not e['all_day'], e['ref']))
+        return {'events': entries, 'settings': ui_settings(db), 'google': google}
 
     @api.post('/agenda/events', status_code=201)
     def create_event(payload: EventInput, db: Session = Depends(session)):
@@ -596,29 +615,89 @@ def router(engine, session, demo):
 
     @api.get('/agenda/alert')
     def alert(db: Session = Depends(session)):
-        return {'active': db.exec(select(Notice.id).where(Notice.read == False)).first() is not None}
+        unread = db.exec(select(Notice).where(
+            Notice.read == False, Notice.dismissed_at == None)).all()
+        return {'active': bool(unread), 'unread': len(unread),
+                'critical': sum(n.severity == 'critica' for n in unread)}
 
     @api.get('/notifications')
-    def notices(db: Session = Depends(session)):
-        return [reminders.output(n) for n in db.exec(select(Notice).order_by(Notice.id.desc()).limit(100)).all()]
+    def notices(include_dismissed: bool = False, db: Session = Depends(session)):
+        # Abrir a central materializa o que o estado local já sabe (sem rede).
+        notification_center.generate_local(db, demo=demo)
+        db.commit()
+        query = select(Notice).order_by(Notice.id.desc()).limit(200)
+        items = db.exec(query).all()
+        if not include_dismissed:
+            items = [n for n in items if n.dismissed_at is None]
+        return [notification_center.output(n) for n in items]
+
+    @api.get('/notifications/summary')
+    def notices_summary(db: Session = Depends(session)):
+        notification_center.generate_local(db, demo=demo)
+        db.commit()
+        unread = db.exec(select(Notice).where(
+            Notice.read == False, Notice.dismissed_at == None)).all()
+        return {'unread': len(unread),
+                'critical': sum(n.severity == 'critica' for n in unread),
+                'important': sum(n.severity == 'importante' for n in unread)}
+
+    def get_notice(identifier, db):
+        item = db.get(Notice, identifier)
+        if not item:
+            raise HTTPException(404, 'Notificação não encontrada.')
+        return item
 
     @api.post('/notifications/{identifier}/read', status_code=204)
     def read(identifier: int, db: Session = Depends(session)):
-        item = db.get(Notice, identifier)
-        if not item:
-            raise HTTPException(404, 'Aviso não encontrado.')
+        item = get_notice(identifier, db)
         item.read = True
         if item.desktop_status == 'pendente':
             item.desktop_status = 'silenciada'
         db.add(item)
         db.commit()
 
+    @api.post('/notifications/read-all', status_code=204)
+    def read_all(db: Session = Depends(session)):
+        for item in db.exec(select(Notice).where(
+                Notice.read == False, Notice.dismissed_at == None)).all():
+            item.read = True
+            if item.desktop_status == 'pendente':
+                item.desktop_status = 'silenciada'
+            db.add(item)
+        db.commit()
+
+    @api.post('/notifications/{identifier}/dismiss', status_code=204)
+    def dismiss_notice(identifier: int, db: Session = Depends(session)):
+        item = get_notice(identifier, db)
+        item.read = True
+        item.dismissed_at = now()
+        if item.desktop_status == 'pendente':
+            item.desktop_status = 'silenciada'
+        db.add(item)
+        db.commit()
+
+    class UpdateNoticeInput(BaseModel):
+        version: str = Field(min_length=1, max_length=40)
+
+    @api.post('/notifications/update-available', status_code=201)
+    def update_available(payload: UpdateNoticeInput,
+                         db: Session = Depends(session)):
+        created = notification_center.ensure(
+            db, key=f'atualizacao:{payload.version}', kind='atualizacao',
+            title='Atualização do Monitor disponível',
+            body=f'Versão {payload.version} pronta para instalar em '
+                 'Configurações › Versão e atualizações.',
+            severity='info', source_type='update', source_ref=payload.version,
+            action_page='Configurações')
+        db.commit()
+        return {'created': created}
+
     @api.get('/notifications/desktop')
     def delivery(db: Session = Depends(session)):
         config = reminders.settings(db)
         if demo or not config['notifications_enabled']:
             return []
-        items = db.exec(select(Notice).where(Notice.desktop_status == 'pendente', Notice.read == False).order_by(Notice.id).limit(5)).all()
+        items = db.exec(select(Notice).where(Notice.desktop_status == 'pendente', Notice.read == False, Notice.dismissed_at == None).order_by(Notice.id).limit(5)).all()
         return [{'id': n.id, 'title': n.title, 'body': n.body if config['notification_details'] else 'Abra o Monitor para conferir os detalhes.',
                  'demand_id': n.demand_id} for n in items]
 

@@ -178,6 +178,13 @@ class Notice(SQLModel, table=True):
     body: str
     reminder_id: int | None = None
     demand_id: int | None = None
+    # Central de notificações: severidade, origem e destino do clique.
+    severity: str = 'info'  # critica | importante | info
+    front_id: int | None = None
+    source_type: str = ''
+    source_ref: str = ''
+    action_page: str = ''
+    dismissed_at: datetime | None = None
     read: bool = False
     desktop_status: str = Field(default='pendente', index=True)
     created_at: datetime = Field(default_factory=now)

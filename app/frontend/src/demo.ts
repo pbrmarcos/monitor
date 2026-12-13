@@ -1,5 +1,8 @@
 import type {
   AgendaEvent,
+  ConnectedProject,
+  KnowledgeOverview,
+  MonitorNotification,
   AgendaSettings,
   Analysis,
   Demand,
@@ -309,6 +312,48 @@ export function demoAgendaEvents(): AgendaEvent[] {
       };
     },
   );
+  // Dia de hoje sempre cheio na demonstração (qualquer dia da semana),
+  // incluindo compromissos lidos do Google Agenda (somente leitura).
+  const todayDate = new Date();
+  const todayAt = (hour: number, minute = 0) => {
+    const date = new Date(todayDate);
+    date.setHours(hour, minute, 0, 0);
+    return date.toISOString();
+  };
+  const demoRow = (
+    id: number,
+    title: string,
+    start: string,
+    duration: number,
+    front: number | null,
+    location: string,
+    source = "event",
+  ): AgendaEvent => ({
+    ref: source === "google" ? `google:demo-${id}` : `event:${id}`,
+    source,
+    id: source === "google" ? 0 : id,
+    ...(source === "google"
+      ? { read_only: true, google_id: `demo-${id}`, html_link: "" }
+      : {}),
+    title,
+    starts_at: start,
+    ends_at: new Date(Date.parse(start) + duration * 60000).toISOString(),
+    all_day: false,
+    front_id: front,
+    location,
+    description: "",
+    status: "pendente",
+    demand_id: null,
+    reminder_minutes: source === "google" ? null : 15,
+  });
+  events.push(
+    demoRow(80, "Começar o dia: prioridades e caixa de entrada", todayAt(8), 30, 2, ""),
+    demoRow(81, "Consulta marcada no Google", todayAt(10), 60, null, "Clínica · exemplo", "google"),
+    demoRow(82, "Almoço e pausa", todayAt(12, 30), 60, 101, "Casa"),
+    demoRow(83, "Reunião com cliente sobre a proposta", todayAt(14), 60, 1, "Vídeo"),
+    demoRow(84, "Revisar compromissos de amanhã", todayAt(17, 30), 30, 101, ""),
+    demoRow(85, "Compromisso de amanhã no Google", new Date(Date.parse(todayAt(9)) + 86400000).toISOString(), 45, null, "Vídeo", "google"),
+  );
   events.push(
     {
       ref: "event:90",
@@ -534,3 +579,79 @@ export function demoEmersonPanel(): EmersonPanel {
     config: { cadence_hours: 2 },
   };
 }
+
+const notice = (
+  id: number,
+  kind: string,
+  title: string,
+  body: string,
+  severity: string,
+  action_page: string,
+): MonitorNotification => ({
+  id, kind, title, body, severity, front_id: 1, source_type: kind,
+  source_ref: String(id), action_page, demand_id: null, reminder_id: null,
+  read: false, dismissed_at: null, desktop_status: "silenciada",
+  created_at: hoursAgo(id),
+});
+export const demoNotifications: MonitorNotification[] = [
+  notice(1, "decisao", "Decisão pendente do Emerson",
+    "Criar demanda do orçamento da Ana", "importante", "Emerson"),
+  notice(2, "email", "E-mail para agir",
+    "Orçamento para novo projeto — Ana Souza", "importante", "E-mails"),
+  notice(3, "compromisso", "Compromisso em breve",
+    "Consulta marcada no Google", "importante", "Visão geral"),
+  notice(4, "emerson", "Novo briefing do Emerson",
+    "Prioridades de hoje separadas", "info", "Emerson"),
+];
+const service = (
+  kind: string, label: string, name: string, status: string,
+  detail = "", action = "",
+) => ({
+  kind, label, name, status, detail, last_sync: hoursAgo(1), error: "",
+  action, ref: null,
+});
+export const demoConnected: ConnectedProject[] = [1, 2, 3, 4].map((front) => ({
+  front_id: front,
+  project: ["Rocha Comercial", "Nextlink", "Carteira Pronta", "WebQ"][front - 1],
+  status: "ok",
+  services: [
+    service("email", "E-mail",
+      `contato@${["rochacomercial", "nextlink", "carteirapronta", "webq"][front - 1]}.example`,
+      "ok", "Caixa somente leitura (IMAP)", "sync_email"),
+    service("site", "Site", ["Rocha Comercial", "Nextlink", "Carteira Pronta", "WebQ"][front - 1],
+      "ok", "Online", "check_site"),
+    service("knowledge", "Base de conhecimento",
+      `Base de conhecimento/${["Rocha Comercial", "Nextlink", "Carteira Pronta", "WebQ"][front - 1]}`,
+      "ok", "3 arquivo(s) indexados", "open_files"),
+  ],
+})).concat([{
+  front_id: 101, project: "Pessoal", status: "ok",
+  services: [
+    service("agenda", "Google Agenda", "pbrmarcos@gmail.com", "ok",
+      "Compromissos lidos; a conta conectada fica como está", "sync_calendar"),
+    service("knowledge", "Base de conhecimento", "Base de conhecimento/Pessoal",
+      "ok", "2 arquivo(s) indexados", "open_files"),
+  ],
+}]);
+export const demoKnowledge: KnowledgeOverview = {
+  root: "OneDrive/Monitor/Base de conhecimento",
+  exists: true,
+  projects: [1, 2, 3, 4, 101].map((front) => {
+    const project = front === 101 ? "Pessoal"
+      : ["Rocha Comercial", "Nextlink", "Carteira Pronta", "WebQ"][front - 1];
+    return {
+      front_id: front, project, exists: true, count: 2,
+      folder: `OneDrive/Monitor/Base de conhecimento/${project}`,
+      profile: front === 1 ? "Rocha Comercial representa linhas industriais." : "",
+      generated_profile: `${project}: 2 arquivo(s) na base.`,
+      files: [
+        { name: "perfil-do-projeto.md", relative_path: "perfil-do-projeto.md",
+          type: "md", size: 2048, modified_at: hoursAgo(5),
+          summary: `Contexto e prioridades de ${project}.` },
+        { name: "tabela-de-precos.csv", relative_path: "tabela-de-precos.csv",
+          type: "csv", size: 8192, modified_at: hoursAgo(30),
+          summary: "Itens, códigos e condições comerciais." },
+      ],
+    };
+  }),
+};

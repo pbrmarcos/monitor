@@ -26,6 +26,7 @@ import {
   api,
   type AgendaEvent,
   type AgendaEventInput,
+  type AgendaGoogleState,
   type AgendaInvite,
   type AgendaSettings,
 } from "../api";
@@ -113,6 +114,45 @@ export const allFronts = (settings: AgendaSettings) => [
     color: f.color,
   })),
 ];
+
+export const isGoogleEvent = (event: AgendaEvent) => event.source === "google";
+export function eventColor(event: AgendaEvent, settings: AgendaSettings): string {
+  return isGoogleEvent(event) ? "#0094ec" : frontColor(event.front_id, settings);
+}
+export function eventFrontLabel(event: AgendaEvent, settings: AgendaSettings): string {
+  return isGoogleEvent(event)
+    ? "Google Agenda"
+    : agendaFrontLabel(event.front_id, settings);
+}
+export function GoogleBadge() {
+  return <span className="google-badge">Google Agenda</span>;
+}
+/** Compromissos de um dia (dia todo primeiro, depois por horário). */
+export function eventsOnDay(events: AgendaEvent[], day: Date): AgendaEvent[] {
+  return events
+    .filter((event) => {
+      const start = new Date(event.starts_at);
+      const end = event.ends_at ? new Date(event.ends_at) : start;
+      // Dia todo de vários dias e compromissos que atravessam a meia-noite
+      // aparecem em todos os dias que ocupam.
+      return start < addDays(startOfDay(day), 1) && end > startOfDay(day);
+    })
+    .sort(
+      (a, b) =>
+        Number(b.all_day) - Number(a.all_day) ||
+        Date.parse(a.starts_at) - Date.parse(b.starts_at),
+    );
+}
+/** Resumo compacto da semana: contagem e primeiros títulos por dia. */
+export function weekSummary(events: AgendaEvent[], monday: Date) {
+  return Array.from({ length: 7 }, (_, i) => {
+    const day = addDays(monday, i);
+    const rows = eventsOnDay(events, day).filter(
+      (event) => event.status !== "cancelado",
+    );
+    return { day, count: rows.length, titles: rows.slice(0, 2).map((e) => e.title) };
+  });
+}
 
 const defaultSettings: AgendaSettings = {
   view: "semana",
@@ -204,10 +244,14 @@ function layoutDay(events: AgendaEvent[]) {
 export function Agenda({
   m,
   onNextEvent,
+  variant = "full",
 }: {
   m: Monitor;
   onNextEvent?: (event: AgendaEvent | null) => void;
+  /** home: dia completo em destaque + semana resumida; full: grade editável. */
+  variant?: "full" | "home";
 }) {
+  const home = variant === "home";
   const [anchor, setAnchor] = useState(() => startOfDay(new Date()));
   const [settings, setSettings] = useState<AgendaSettings>(
     m.preview ? demoAgendaSettings : defaultSettings,
@@ -218,6 +262,17 @@ export function Agenda({
   const [modal, setModal] = useState<ModalState | null>(null);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [fallback, setFallback] = useState(false);
+  const [google, setGoogle] = useState<AgendaGoogleState | null>(() =>
+    m.preview
+      ? {
+          connected: true,
+          email: "conta.exemplo@gmail.com",
+          error: "",
+          read_only: true,
+          count: demoAgendaEvents().filter(isGoogleEvent).length,
+        }
+      : null,
+  );
   const [working, setWorking] = useState(false);
   const [preview, setPreview] = useState<DragPreview | null>(null);
   const [now, setNow] = useState(() => new Date());
@@ -246,13 +301,13 @@ export function Agenda({
 
   async function load() {
     if (m.preview || !m.connected) return;
-    const rangeStart = view === "semana" ? monday : startOfDay(anchor);
     try {
       const data = await agendaEvents(
-        rangeStart.toISOString(),
-        addDays(rangeStart, 14).toISOString(),
+        addDays(monday, -7).toISOString(),
+        addDays(monday, 60).toISOString(),
       );
       setEvents(Array.isArray(data.events) ? data.events : []);
+      setGoogle(data.google ?? null);
       if (data.settings)
         setSettings({ ...defaultSettings, ...data.settings });
       setFallback(false);
@@ -462,7 +517,7 @@ export function Agenda({
     event: AgendaEvent,
     mode: "move" | "resize",
   ) {
-    if (event.all_day || event.source === "demand") return;
+    if (event.all_day || event.source === "demand" || isGoogleEvent(event)) return;
     pointer.stopPropagation();
     const column = (pointer.currentTarget as HTMLElement).closest(
       "[data-day-col]",
@@ -530,7 +585,7 @@ export function Agenda({
       : view === "lista"
         ? `Próximos 14 dias a partir de ${anchor.toLocaleDateString("pt-BR", { day: "numeric", month: "short" })}`
         : `${monday.toLocaleDateString("pt-BR", { day: "numeric", month: "short" })} – ${addDays(monday, 6).toLocaleDateString("pt-BR", { day: "numeric", month: "short" })}`;
-  const step = view === "dia" ? 1 : 7;
+  const step = home ? 7 : view === "dia" ? 1 : 7;
 
   return (
     <Panel
@@ -558,6 +613,7 @@ export function Agenda({
           >
             <ChevronRight size={16} aria-hidden />
           </button>
+          {!home && (
           <div className="segmented" role="group" aria-label="Visão da agenda">
             {(
               [
@@ -576,6 +632,7 @@ export function Agenda({
               </button>
             ))}
           </div>
+          )}
           <button
             className="ghost sm"
             aria-expanded={settingsOpen}
@@ -601,10 +658,38 @@ export function Agenda({
       <div className="agenda-meta">
         <strong>{rangeLabel}</strong>
         <span>
-          Clique num horário vazio para criar · arraste para mover · clique no
-          compromisso para editar
+          {home
+            ? "Clique num dia da semana para ver o dia completo · clique no compromisso para abrir"
+            : "Clique num horário vazio para criar · arraste para mover · clique no compromisso para editar"}
         </span>
       </div>
+      {google?.error ? (
+        <div className="agenda-note">
+          <Callout tone="error" role="alert">
+            {google.error} Os compromissos deste computador continuam aqui.
+          </Callout>
+        </div>
+      ) : google?.connected ? (
+        <p className="agenda-google-note">
+          <GoogleBadge /> conectado{google.email ? ` (${google.email})` : ""}:
+          os compromissos dessa conta aparecem aqui e são somente leitura no
+          Monitor; as demandas com data vão para ela.
+        </p>
+      ) : (
+        !m.preview &&
+        !fallback && (
+          <p className="agenda-google-note">
+            Quer ver aqui os compromissos da sua conta Google conectada
+            (ex.: pbrmarcos@gmail.com)?{" "}
+            <button
+              className="link"
+              onClick={() => m.setPage("Configurações")}
+            >
+              Conectar em Configurações › Google Agenda
+            </button>
+          </p>
+        )
+      )}
       {fallback && !m.preview && (
         <div className="agenda-note">
           <Callout>
@@ -650,7 +735,18 @@ export function Agenda({
           dayEnd={dayEnd}
         />
       )}
-      {view === "lista" ? (
+      {home ? (
+        <HomeAgenda
+          monday={monday}
+          focus={startOfDay(anchor)}
+          events={visibleEvents}
+          settings={settings}
+          now={now}
+          onFocus={(day) => setAnchor(day)}
+          onOpen={openEdit}
+          onCreate={openCreate}
+        />
+      ) : view === "lista" ? (
         <AgendaList
           days={days}
           events={visibleEvents}
@@ -711,7 +807,7 @@ export function Agenda({
                         className="agenda-allday-item"
                         style={
                           {
-                            "--front": frontColor(event.front_id, settings),
+                            "--front": eventColor(event, settings),
                           } as React.CSSProperties
                         }
                         onClick={() => openEdit(event)}
@@ -791,14 +887,14 @@ export function Agenda({
                           role="button"
                           tabIndex={0}
                           aria-label={`${event.title}, ${timeOf(start)} às ${timeOf(end)}`}
-                          title={`${event.title} · ${agendaFrontLabel(event.front_id, settings)}`}
+                          title={`${event.title} · ${eventFrontLabel(event, settings)}`}
                           style={
                             {
                               top,
                               height,
                               left: `calc(${(lane / lanes) * 100}% + 2px)`,
                               width: `calc(${100 / lanes}% - 4px)`,
-                              "--front": frontColor(event.front_id, settings),
+                              "--front": eventColor(event, settings),
                             } as React.CSSProperties
                           }
                           onPointerDown={(pointer) =>
@@ -810,7 +906,11 @@ export function Agenda({
                               key.preventDefault();
                               openEdit(event);
                             }
-                            if (key.altKey && key.key.startsWith("Arrow")) {
+                            if (
+                              key.altKey &&
+                              key.key.startsWith("Arrow") &&
+                              !isGoogleEvent(event)
+                            ) {
                               key.preventDefault();
                               const delta =
                                 key.key === "ArrowDown"
@@ -836,6 +936,7 @@ export function Agenda({
                             {event.source === "reminder" && (
                               <Bell size={11} aria-hidden />
                             )}
+                            {isGoogleEvent(event) && <GoogleBadge />}
                           </small>
                           <strong>{event.title}</strong>
                           {height > 68 && event.location && (
@@ -965,6 +1066,166 @@ export function Agenda({
   );
 }
 
+/**
+ * Home: semana resumida em faixa compacta (chips/contagem por dia) e o dia
+ * em destaque completo, em linha do tempo. Clicar num dia o torna o destaque.
+ */
+function HomeAgenda({
+  monday,
+  focus,
+  events,
+  settings,
+  now,
+  onFocus,
+  onOpen,
+  onCreate,
+}: {
+  monday: Date;
+  focus: Date;
+  events: AgendaEvent[];
+  settings: AgendaSettings;
+  now: Date;
+  onFocus: (day: Date) => void;
+  onOpen: (event: AgendaEvent) => void;
+  onCreate: (start: Date) => void;
+}) {
+  const summary = weekSummary(events, monday);
+  const rows = eventsOnDay(events, focus).filter(
+    (event) => event.status !== "cancelado",
+  );
+  const isToday = sameDay(focus, now);
+  const focusLabel = focus.toLocaleDateString("pt-BR", {
+    weekday: "long",
+    day: "numeric",
+    month: "long",
+  });
+  let nowShown = false;
+  return (
+    <div className="home-agenda-body">
+      <div className="week-strip" role="group" aria-label="Semana resumida">
+        {summary.map(({ day, count, titles }) => {
+          const selected = sameDay(day, focus);
+          const today = sameDay(day, now);
+          return (
+            <button
+              key={day.toISOString()}
+              className={`week-day${selected ? " selected" : ""}${today ? " today" : ""}`}
+              aria-pressed={selected}
+              aria-label={`${day.toLocaleDateString("pt-BR", { weekday: "long", day: "numeric", month: "long" })}: ${count} ${count === 1 ? "compromisso" : "compromissos"}`}
+              onClick={() => onFocus(startOfDay(day))}
+            >
+              <span className="week-day-head">
+                <span>
+                  {day.toLocaleDateString("pt-BR", { weekday: "short" })}
+                </span>
+                <strong>{day.getDate()}</strong>
+                {count > 0 && <span className="badge">{count}</span>}
+              </span>
+              {titles.map((title) => (
+                <span className="week-chip" key={title}>
+                  {title}
+                </span>
+              ))}
+              {count > titles.length && (
+                <span className="week-more">+{count - titles.length} mais</span>
+              )}
+              {count === 0 && <span className="week-empty">livre</span>}
+            </button>
+          );
+        })}
+      </div>
+      <section
+        className="day-timeline"
+        aria-label={`Dia completo: ${focusLabel}`}
+      >
+        <header className="day-timeline-head">
+          <strong>
+            {isToday ? "Hoje" : focusLabel}
+            <span className="badge">
+              {rows.length}{" "}
+              {rows.length === 1 ? "compromisso" : "compromissos"}
+            </span>
+          </strong>
+          <button
+            className="ghost sm"
+            onClick={() => {
+              const start = new Date(focus);
+              if (isToday) {
+                const next = new Date(now.getTime() + 3600000);
+                next.setMinutes(next.getMinutes() < 30 ? 30 : 0, 0, 0);
+                onCreate(next);
+              } else {
+                start.setHours(9, 0, 0, 0);
+                onCreate(start);
+              }
+            }}
+          >
+            <Plus size={14} aria-hidden /> Novo neste dia
+          </button>
+        </header>
+        {rows.length ? (
+          rows.map((event) => {
+            const start = new Date(event.starts_at);
+            const end = event.ends_at
+              ? new Date(event.ends_at)
+              : new Date(start.getTime() + 3600000);
+            const past = isToday && end.getTime() <= now.getTime();
+            const showNow =
+              isToday &&
+              !nowShown &&
+              !event.all_day &&
+              start.getTime() > now.getTime();
+            if (showNow) nowShown = true;
+            return (
+              <div key={event.ref}>
+                {showNow && (
+                  <div className="day-now" aria-label={`Agora, ${timeOf(now)}`}>
+                    <span>agora · {timeOf(now)}</span>
+                  </div>
+                )}
+                <button
+                  className={`day-row${past ? " past" : ""}`}
+                  onClick={() => onOpen(event)}
+                >
+                  <span className="day-when">
+                    {event.all_day
+                      ? "Dia todo"
+                      : `${timeOf(start)}–${timeOf(end)}`}
+                  </span>
+                  <span
+                    className="agenda-dot"
+                    style={{ background: eventColor(event, settings) }}
+                    aria-hidden
+                  />
+                  <span className="row-body">
+                    <strong
+                      className={
+                        event.status === "concluido" ? "done-text" : ""
+                      }
+                    >
+                      {event.title}
+                    </strong>
+                    <small>
+                      {eventFrontLabel(event, settings)}
+                      {event.location ? ` · ${event.location}` : ""}
+                    </small>
+                  </span>
+                  {isGoogleEvent(event) && <GoogleBadge />}
+                </button>
+              </div>
+            );
+          })
+        ) : (
+          <p className="agenda-list-empty">
+            Nada agendado neste dia. Clique em “Novo neste dia” para criar o
+            primeiro compromisso.
+          </p>
+        )}
+      </section>
+    </div>
+  );
+}
+
 function AgendaList({
   days,
   events,
@@ -1017,7 +1278,7 @@ function AgendaList({
                 >
                   <span
                     className="agenda-dot"
-                    style={{ background: frontColor(event.front_id, settings) }}
+                    style={{ background: eventColor(event, settings) }}
                     aria-hidden
                   />
                   <span className="agenda-list-when">
@@ -1030,8 +1291,14 @@ function AgendaList({
                       {event.title}
                     </strong>
                     <small>
-                      {agendaFrontLabel(event.front_id, settings)}
+                      {eventFrontLabel(event, settings)}
                       {event.location ? ` · ${event.location}` : ""}
+                      {isGoogleEvent(event) && (
+                        <>
+                          {" "}
+                          <GoogleBadge />
+                        </>
+                      )}
                     </small>
                   </span>
                 </button>
@@ -1290,6 +1557,79 @@ function EventModal({
     link.download = `${title.trim() || "compromisso"}.ics`;
     link.click();
     URL.revokeObjectURL(url);
+  }
+
+  if (event && isGoogleEvent(event)) {
+    const start = new Date(event.starts_at);
+    const end = event.ends_at
+      ? new Date(event.ends_at)
+      : new Date(start.getTime() + 3600000);
+    return (
+      <dialog ref={dialogRef} className="modal agenda-modal" onCancel={onClose}>
+        <header>
+          <div>
+            <span className="eyebrow">Compromisso do Google Agenda</span>
+            <h2>{event.title}</h2>
+          </div>
+          <button
+            type="button"
+            className="icon ghost"
+            onClick={onClose}
+            aria-label="Fechar"
+          >
+            <X size={20} />
+          </button>
+        </header>
+        <div className="panel-body">
+          <p>
+            <GoogleBadge /> Somente leitura no Monitor: para alterar ou
+            excluir, abra no Google Agenda.
+          </p>
+          <dl className="facts">
+            <div>
+              <dt>Quando</dt>
+              <dd>
+                {start.toLocaleDateString("pt-BR", {
+                  weekday: "long",
+                  day: "numeric",
+                  month: "long",
+                })}
+                {event.all_day
+                  ? " · dia todo"
+                  : ` · ${timeOf(start)}–${timeOf(end)}`}
+              </dd>
+            </div>
+            {event.location && (
+              <div>
+                <dt>Onde</dt>
+                <dd>{event.location}</dd>
+              </div>
+            )}
+            {event.description && (
+              <div>
+                <dt>Descrição</dt>
+                <dd>{event.description}</dd>
+              </div>
+            )}
+          </dl>
+          <div className="button-row">
+            {event.html_link && (
+              <a
+                className="button-link primary sm"
+                href={event.html_link}
+                target="_blank"
+                rel="noreferrer"
+              >
+                Abrir no Google Agenda
+              </a>
+            )}
+            <button type="button" className="ghost sm" onClick={onClose}>
+              Fechar
+            </button>
+          </div>
+        </div>
+      </dialog>
+    );
   }
 
   return (

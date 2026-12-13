@@ -567,14 +567,23 @@ function GoogleCalendar({ m }: { m: Monitor }) {
     >
       <div className="panel-body">
         <p>
-          Cada demanda aberta com prazo ou data de retorno vira um evento de dia
-          inteiro na sua agenda. O Monitor só grava os próprios eventos; não lê
-          nem altera os seus compromissos. Vão para o Google o título, a frente,
-          a etapa e a próxima ação.
+          A conta conectada é a sua agenda de compromissos e fica como está
+          (ex.: pbrmarcos@gmail.com) — não precisa trocar. Os compromissos da
+          agenda principal dela aparecem no Monitor, com o selo “Google
+          Agenda” e somente leitura aqui — editar continua no Google. No
+          outro sentido, cada demanda aberta com prazo ou data de retorno
+          vira um evento de dia inteiro nessa conta, sem duplicar na tela.
+          Vão para o Google o título, a frente, a etapa e a próxima ação.
         </p>
         {state?.error && (
           <Callout tone="error" role="alert">
             {state.error}
+          </Callout>
+        )}
+        {state?.read_error && (
+          <Callout tone="error" role="alert">
+            Leitura dos compromissos: {state.read_error} A agenda local
+            continua funcionando.
           </Callout>
         )}
         {state?.connected ? (
@@ -585,8 +594,17 @@ function GoogleCalendar({ m }: { m: Monitor }) {
                 <dd>{state.email || "Conta Google"}</dd>
               </div>
               <div>
-                <dt>Eventos na agenda</dt>
+                <dt>Eventos do Monitor na agenda</dt>
                 <dd>{state.events}</dd>
+              </div>
+              <div>
+                <dt>Compromissos lidos do Google</dt>
+                <dd>
+                  {state.read_events ?? 0}
+                  {state.read_last_sync
+                    ? ` · lidos em ${new Date(state.read_last_sync).toLocaleString("pt-BR", { dateStyle: "short", timeStyle: "short" })}`
+                    : ""}
+                </dd>
               </div>
               <div>
                 <dt>Última sincronização</dt>
@@ -607,7 +625,7 @@ function GoogleCalendar({ m }: { m: Monitor }) {
                 onClick={() =>
                   void run(async () => {
                     await api("/calendar/sync", "POST");
-                    m.setNotice("Agenda sincronizada.");
+                    m.setNotice("Agenda sincronizada: compromissos lidos e demandas enviadas.");
                   })
                 }
               >

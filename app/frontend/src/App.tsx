@@ -34,6 +34,7 @@ import { Overview } from "./pages/Overview";
 import { SettingsPage } from "./pages/SettingsPage";
 import { Reminders } from "./pages/Reminders";
 import { Emerson } from "./pages/Emerson";
+import { NotificationBell, useNotifications } from "./pages/Notifications";
 import {
   HistoryEvent,
   isClosed,
@@ -113,6 +114,7 @@ export default function App() {
   const m = useMonitor();
   const [history, setHistory] = useState<HistoryEvent[]>([]);
   const assistant = useAssistant(m);
+  const notifications = useNotifications(m);
   const { detail, connected } = m;
   useEffect(() => {
     setHistory([]);
@@ -167,7 +169,9 @@ export default function App() {
                 ? m.demands.filter((d) => !isClosed(d)).length
                 : label === "E-mails"
                   ? m.suggested.length
-                  : 0;
+                  : label === "Lembretes"
+                    ? notifications.unread
+                    : 0;
             return (
               <button
                 key={label}
@@ -216,6 +220,7 @@ export default function App() {
               {m.preview && (
                 <span className="badge">Demonstração · dados fictícios</span>
               )}
+              {ready && <NotificationBell m={m} center={notifications} />}
               {overview && (
                 <button
                   className="ghost"

@@ -125,7 +125,9 @@ def sync(engine, vault, *, transport=None):
                             db.add(record)
                             db.flush()
                             db.add(Notice(key=f'form:{record.id}', kind='formulario', title=f'Novo contato em {site.name}',
-                                          body='Revise o formulário na tela Sites para criar uma demanda.'))
+                                          body='Revise o formulário na tela Sites para criar uma demanda.',
+                                          severity='importante', front_id=site.front_id,
+                                          source_type='form', source_ref=str(record.id), action_page='Sites'))
                         identifiers.append(entry.id)
                     db.commit()
                 if identifiers:

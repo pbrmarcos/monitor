@@ -7,6 +7,7 @@ from sqlmodel import Session, select
 from sqlalchemy import text
 from .models import Demand, Email, EmailAnalysis, EmailAccount, Reminder, Notice, Setting, as_utc, now
 from .deadlines import find_deadline
+from . import notifications as notification_center
 
 DEFAULTS = {'summary_enabled': True, 'summary_time': '07:30', 'timezone': 'America/Sao_Paulo',
             'notifications_enabled': True, 'notification_details': False, 'auto_email_reminders': False}
@@ -108,6 +109,8 @@ def generate(engine, instant: datetime | None = None, demo: bool = False):
                 key = f'reminder:{item.id}:{item.revision}:{as_utc(item.when).isoformat()}'
                 if not db.exec(select(Notice).where(Notice.key == key)).first():
                     db.add(Notice(key=key, kind='lembrete', title='Você tem um lembrete', body=item.text,
+                                  severity='importante', source_type='reminder', source_ref=str(item.id),
+                                  action_page='Lembretes',
                                   reminder_id=item.id, demand_id=item.demand_id, created_at=instant,
                                   desktop_status='pendente' if config['notifications_enabled'] and not demo else 'silenciada'))
                 item.status = 'disparado'
@@ -117,7 +120,9 @@ def generate(engine, instant: datetime | None = None, demo: bool = False):
                 if not db.exec(select(Notice).where(Notice.key == key)).first():
                     data = summary(db, instant)
                     db.add(Notice(key=key, kind='resumo', title='Seu resumo diário está pronto', body=data['body'],
+                                  source_type='summary', action_page='Visão geral',
                                   created_at=instant, desktop_status='pendente' if config['notifications_enabled'] else 'silenciada'))
+            notification_center.generate_local(db, instant, demo=demo)
             db.commit()
     finally:
         _lock.release()

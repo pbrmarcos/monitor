@@ -26,7 +26,9 @@ from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field, TypeAdapter, field_validator
 from sqlmodel import Session, select
 
-from . import agenda_api
+from pathlib import Path
+
+from . import agenda_api, knowledge
 from .inbox import setting
 from .models import (AgendaEvent, Demand, Email, EmailAccount, EmailAnalysis,
                      EmersonBriefing, EmersonEmailReview, EmersonQuestion,
@@ -307,8 +309,10 @@ def generate_feedback_cards(db, instant=None):
             context=context)
         db.add(record)
         db.flush()
-        db.add(Notice(key=f'emerson-feedback:{record.id}', kind='emerson',
-                      title='Como foi?', body=event.title[:200]))
+        db.add(Notice(key=f'emerson-feedback:{record.id}', kind='feedback',
+                      title='Como foi?', body=event.title[:200], severity='importante',
+                      front_id=event.front_id, source_type='suggestion',
+                      source_ref=str(record.id), action_page='Emerson'))
         created += 1
     if created:
         db.commit()
@@ -353,10 +357,21 @@ def sync(engine, vault, *, transport=None):
                 suggestions_data = _read_json(client, 'GET', f'{url}/emerson/suggestions', optional=True)
                 questions_data = _read_json(client, 'GET', f'{url}/emerson/questions')
                 with Session(engine) as db:
-                    pending = [(q.question_id, q.text, context_out(q.context))
-                               for q in db.exec(select(EmersonQuestion).where(
-                                   EmersonQuestion.status.in_(
-                                       ('na_fila_local', 'aguardando_envio')))).all()]
+                    # Base de conhecimento: só perfil/resumos curtos como
+                    # contexto da pergunta; arquivo inteiro nunca sai daqui.
+                    files = setting(db, 'files_dir', '')
+                    kb_context = knowledge.context_for_emerson(
+                        db, Path(files) if files else None)
+                    pending = []
+                    for q in db.exec(select(EmersonQuestion).where(
+                            EmersonQuestion.status.in_(
+                                ('na_fila_local', 'aguardando_envio')))).all():
+                        context = context_out(q.context)
+                        if kb_context:
+                            extra = ('Base de conhecimento dos projetos '
+                                     f'(perfil/resumos):\n{kb_context}')
+                            context = f'{context}\n\n{extra}' if context else extra
+                        pending.append((q.question_id, q.text, context))
                     summaries = _flagged_summaries(db)
                 sent = set()
                 for question_id, text, context in pending:
@@ -392,7 +407,9 @@ def sync(engine, vault, *, transport=None):
                         db.add(record)
                         db.flush()
                         db.add(Notice(key=f'emerson-briefing:{record.id}', kind='emerson',
-                                      title='Novo briefing do Emerson', body=briefing.title[:200]))
+                                      title='Novo briefing do Emerson', body=briefing.title[:200],
+                                      source_type='briefing', source_ref=str(record.id),
+                                      action_page='Emerson'))
                 for item in remote_suggestions:
                     key = f'{source}:{item.suggestion_id}'
                     if not db.exec(select(EmersonSuggestion).where(EmersonSuggestion.source_key == key)).first():
@@ -405,15 +422,21 @@ def sync(engine, vault, *, transport=None):
                             email_body=item.email_body, context=context_to_text(item.context))
                         db.add(record)
                         db.flush()
-                        db.add(Notice(key=f'emerson-suggestion:{record.id}', kind='emerson',
-                                      title='Sugestão do Emerson', body=item.title[:200]))
+                        db.add(Notice(key=f'emerson-suggestion:{record.id}', kind='decisao',
+                                      title='Decisão pendente do Emerson', body=item.title[:200],
+                                      severity='importante', front_id=item.front_id,
+                                      source_type='suggestion', source_ref=str(record.id),
+                                      action_page='Emerson'))
                 remote_by_id = {item.question_id: item for item in remote_questions}
                 for question in db.exec(select(EmersonQuestion)).all():
                     remote = remote_by_id.get(question.question_id)
                     if remote and remote.answer:
                         if question.answer != remote.answer:
-                            db.add(Notice(key=f'emerson-answer:{question.id}', kind='emerson',
-                                          title='Emerson respondeu sua pergunta', body=remote.answer[:200]))
+                            if not db.exec(select(Notice).where(Notice.key == f'emerson-answer:{question.id}')).first():
+                                db.add(Notice(key=f'emerson-answer:{question.id}', kind='emerson',
+                                              title='Emerson respondeu sua pergunta', body=remote.answer[:200],
+                                              severity='importante', source_type='question',
+                                              source_ref=str(question.id), action_page='Emerson'))
                         question.answer = remote.answer
                         question.answered_at = as_utc(remote.answered_at) if remote.answered_at else now()
                         question.status = 'respondida'

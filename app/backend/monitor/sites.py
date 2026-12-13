@@ -132,11 +132,11 @@ def check_all(engine, identifier=None, *, transport=None, certificate=certificat
                     incident = SiteIncident(site_id=site.id, opened_at=instant, detail=result['detail'])
                     db.add(incident)
                     db.flush()
-                    db.add(Notice(key=f'site:down:{incident.id}', kind='site', title=f'Falha em {site.name}', body=result['detail']))
+                    db.add(Notice(key=f'site:down:{incident.id}', kind='site', title=f'Falha em {site.name}', body=result['detail'], severity='critica', front_id=site.front_id, source_type='site', source_ref=str(site.id), action_page='Sites'))
                 elif result['ok'] and incident:
                     incident.closed_at = instant
                     db.add(incident)
-                    db.add(Notice(key=f'site:up:{incident.id}', kind='site', title=f'{site.name} voltou a responder', body='Checagem local concluída com sucesso.'))
+                    db.add(Notice(key=f'site:up:{incident.id}', kind='site', title=f'{site.name} voltou a responder', body='Checagem local concluída com sucesso.', front_id=site.front_id, source_type='site', source_ref=str(site.id), action_page='Sites'))
                 expiry = result['ssl_expires']
                 if expiry and expiry < instant + timedelta(days=14):
                     key = f'site:ssl:{site.id}:{expiry.date()}'

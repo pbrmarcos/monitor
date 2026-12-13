@@ -23,13 +23,13 @@ from sqlalchemy import text
 from sqlalchemy.schema import CreateTable, CreateIndex
 from sqlmodel import Session, SQLModel, create_engine, select
 
-from . import ai, replies, voice as voice_module, assistant, gcal, inbox, mail, prefs, social, storage, reminders, agenda_api, sites, forms, emerson
+from . import ai, replies, voice as voice_module, assistant, connected, gcal, inbox, knowledge, mail, prefs, social, storage, reminders, agenda_api, sites, forms, emerson
 from .models import AiJob, Demand, Email, EmailAccount, EmailAnalysis, EmailDraft, EmailStyle, SentEmail, Event, Setting, Suggestion, as_utc, now
 from .models import Conversation, ChatTurn, AssistantRule, Reminder
 from .secrets_store import KeyringStore, MemoryStore, SecretError
 from .llm_runtime import ModelRuntime
 
-VERSION = '0.14.0-alpha.1'
+VERSION = '0.14.0-alpha.2'
 Stage = Literal['novo', 'qualificacao', 'preparar_proposta', 'proposta_enviada', 'acompanhar', 'ganho', 'perdido']
 
 
@@ -157,7 +157,17 @@ def migrate(engine):
                                  'event_id': 'INTEGER'}.items():
             if name not in suggestion_columns:
                 connection.execute(text(f'ALTER TABLE emersonsuggestion ADD COLUMN {name} {definition}'))
-        for version in (1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14):  # 13: ponte Emerson; 14: agenda/fila local
+        # Versão 15: central de notificações (severidade/origem/destino).
+        notice_columns = {row[1] for row in connection.execute(text('PRAGMA table_info(notice)'))}
+        for name, definition in {'severity': "VARCHAR NOT NULL DEFAULT 'info'",
+                                 'front_id': 'INTEGER',
+                                 'source_type': "VARCHAR NOT NULL DEFAULT ''",
+                                 'source_ref': "VARCHAR NOT NULL DEFAULT ''",
+                                 'action_page': "VARCHAR NOT NULL DEFAULT ''",
+                                 'dismissed_at': 'DATETIME'}.items():
+            if name not in notice_columns:
+                connection.execute(text(f'ALTER TABLE notice ADD COLUMN {name} {definition}'))
+        for version in (1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15):  # 13: ponte; 14: agenda; 15: notificações
             connection.execute(text('INSERT OR IGNORE INTO schema_migrations VALUES (:v)'), {'v': version})
 
 
@@ -296,7 +306,7 @@ def create_app(data_dir: Path | None = None, token: str | None = None, demo: boo
     app.state.voice = voice
     app.state.model_runtime = model_runtime
     app.state.open_browser = gcal.webbrowser.open
-    app.include_router(agenda_api.router(engine, session, demo))
+    app.include_router(agenda_api.router(engine, session, demo, vault))
     app.include_router(sites.router(engine, session, demo))
     app.include_router(forms.router(engine, session, vault, demo))
     app.include_router(emerson.router(engine, session, vault, demo))
@@ -736,6 +746,44 @@ def create_app(data_dir: Path | None = None, token: str | None = None, demo: boo
             return {'file': str(storage.backup(database, ready_dir(db)))}
         except storage.StorageError as error:
             raise HTTPException(400, str(error)) from None
+
+    # ---- Projetos conectados e base de conhecimento ---------------------
+
+    @app.get('/connected')
+    def connected_overview(db: Session = Depends(session)):
+        target, _ = files_dir(db)
+        return connected.overview(db, vault, target)
+
+    @app.get('/knowledge')
+    def knowledge_overview(query: str = '', db: Session = Depends(session)):
+        target, _ = files_dir(db)
+        return knowledge.overview(db, target, query[:200])
+
+    @app.post('/knowledge/structure')
+    def knowledge_structure(db: Session = Depends(session)):
+        if demo:
+            raise HTTPException(409, 'A base de conhecimento real fica indisponível na demonstração.')
+        target = ready_dir(db)
+        try:
+            result = knowledge.ensure_structure(target)
+        except knowledge.KnowledgeError as error:
+            raise HTTPException(400, str(error)) from None
+        return {**result, **knowledge.overview(db, target)}
+
+    class KnowledgeProfileInput(BaseModel):
+        profile: str = Field(default='', max_length=4000)
+
+    @app.put('/knowledge/{front_id}/profile')
+    def knowledge_profile(front_id: int, payload: KnowledgeProfileInput,
+                          db: Session = Depends(session)):
+        try:
+            saved = knowledge.save_profile(db, front_id, payload.profile)
+        except knowledge.KnowledgeError as error:
+            raise HTTPException(404, str(error)) from None
+        target, _ = files_dir(db)
+        index = knowledge.index_project(target, front_id)
+        return {'front_id': front_id, 'profile': saved,
+                'generated_profile': knowledge.generated_profile(index)}
 
     @app.post('/storage/export-demands')
     def export_demands(db: Session = Depends(session)):

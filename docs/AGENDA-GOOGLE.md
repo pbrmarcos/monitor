@@ -1,6 +1,16 @@
-# Demandas e lembretes no Google Agenda
+# Google Agenda nos dois sentidos
 
-O Monitor grava as demandas com data na agenda principal da conta Google que você conectar. O sentido é único: o Monitor cria, atualiza e apaga os próprios eventos e não lê os seus compromissos.
+A conta do Google Agenda conectada em **Configurações › Google Agenda** é a sua **agenda de compromissos** e **fica como está** (por exemplo, pbrmarcos@gmail.com) — não precisa trocar de conta para os compromissos aparecerem. A partir da conexão:
+
+- **Leitura:** os compromissos da agenda principal dessa conta aparecem na agenda do Monitor (home e tela de agenda), com o selo **“Google Agenda”** e **somente leitura** aqui. Para alterar ou excluir um deles, abra no Google Agenda — o clique no compromisso mostra os detalhes e o link.
+- **Escrita:** as demandas com data (e os lembretes cujo envio você pedir) continuam indo para essa mesma conta, sem aparecer duplicadas na tela: o Monitor reconhece os eventos que ele mesmo criou e mostra só a demanda/lembrete local.
+- Sem conta conectada ou com falha de rede, a agenda local continua funcionando normalmente; o erro de leitura aparece na tela, sem apagar compromisso nenhum.
+
+## O que é lido da agenda
+
+- Compromissos da **agenda principal** da conta conectada, numa janela que cobre a semana em tela e as próximas semanas (padrão: 7 dias atrás a 60 dias à frente), incluindo recorrentes expandidos e eventos de dia inteiro.
+- Eventos cancelados não aparecem. Título, horário, local e descrição são exibidos; nada é gravado no banco local — a leitura fica em cache curto (2 minutos) só na memória.
+- Compromissos de outras agendas da conta (compartilhadas, feriados etc.) ainda não são lidos.
 
 ## O que vai para a agenda
 
@@ -31,15 +41,16 @@ O Google exige que cada aplicativo use uma credencial própria. Você cria a sua
 6. Copie o **ID do cliente** e a **chave secreta do cliente**.
 7. No Monitor, abra **Configurações › Google Agenda**, cole os dois valores e clique em **Conectar conta Google**.
 8. O navegador abre a tela do Google. Escolha a conta, aceite o aviso “O Google não verificou este app” (Avançado › Acessar) e **marque a permissão de eventos da agenda**.
-9. Volte ao Monitor: o painel mostra a conta conectada e envia as demandas existentes.
+9. Volte ao Monitor: o painel mostra a conta conectada, lê os compromissos dela e envia as demandas existentes. Confira se a conta escolhida na tela do Google é a sua agenda de compromissos.
 
 ## Segurança
 
 - A chave secreta do cliente e o token de acesso ficam no Gerenciador de Credenciais do Windows, nunca no banco, em logs ou no prompt da IA.
-- A permissão pedida é `calendar.events` (criar e alterar eventos) e o endereço de e-mail da conta, usado só para mostrar qual conta está conectada.
+- A permissão pedida é `calendar.events` (ler, criar e alterar eventos da agenda principal) e o endereço de e-mail da conta, usado só para mostrar qual conta está conectada. A mesma permissão cobre leitura e escrita; não é preciso reconectar quem já conectou em versão anterior.
 - **Desconectar** remove o acesso deste computador e mantém na agenda os eventos já criados. Para revogar também no Google, use <https://myaccount.google.com/permissions>.
 
 ## Limites
 
-- A conexão com uma conta Google real ainda não foi exercitada; os testes usam um Google simulado. Erros aparecem no painel em Configurações.
-- Só a agenda principal é usada. Apenas os lembretes cujo envio foi pedido explicitamente são enviados para a agenda.
+- A conexão com uma conta Google real ainda não foi exercitada; os testes usam um Google simulado (escrita, leitura, deduplicação, paginação e erro de rede). Erros aparecem no painel em Configurações e na agenda.
+- Só a agenda principal é usada, nos dois sentidos. Apenas os lembretes cujo envio foi pedido explicitamente são enviados para a agenda.
+- Editar compromisso do Google dentro do Monitor (escrita de volta) fica para uma versão seguinte; nesta, ele é somente leitura aqui.

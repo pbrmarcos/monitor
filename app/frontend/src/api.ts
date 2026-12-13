@@ -225,7 +225,11 @@ export type AgendaSettings = {
 };
 export type AgendaEvent = {
   ref: string;
-  source: "event" | "reminder" | "demand" | string;
+  source: "event" | "reminder" | "demand" | "google" | string;
+  /** Compromisso lido do Google Agenda: aparece, mas edita só no Google. */
+  read_only?: boolean;
+  google_id?: string;
+  html_link?: string;
   id: number;
   title: string;
   starts_at: string;
@@ -238,9 +242,17 @@ export type AgendaEvent = {
   demand_id?: number | null;
   reminder_minutes?: number | null;
 };
+export type AgendaGoogleState = {
+  connected: boolean;
+  email: string;
+  error: string;
+  read_only: boolean;
+  count: number;
+};
 export type AgendaResponse = {
   events: AgendaEvent[];
   settings: AgendaSettings;
+  google?: AgendaGoogleState;
 };
 export type AgendaEventInput = {
   title: string;
@@ -268,6 +280,65 @@ export type ModelRuntime = {
   state: string;
   detail: string;
   load_seconds?: number;
+};
+
+/* ── Central de notificações, projetos conectados, base de conhecimento ── */
+export type MonitorNotification = {
+  id: number;
+  kind: string;
+  title: string;
+  body: string;
+  severity: "critica" | "importante" | "info" | string;
+  front_id: number | null;
+  source_type: string;
+  source_ref: string;
+  action_page: string;
+  demand_id: number | null;
+  reminder_id: number | null;
+  read: boolean;
+  dismissed_at: string | null;
+  desktop_status: string;
+  created_at: string;
+};
+export type ConnectedService = {
+  kind: string;
+  label: string;
+  name: string;
+  status: "ok" | "erro" | "sem_verificacao" | "nao_conectado" | "pausado" | string;
+  detail: string;
+  last_sync: string | null;
+  error: string;
+  action: string;
+  ref: number | null;
+};
+export type ConnectedProject = {
+  front_id: number;
+  project: string;
+  status: string;
+  services: ConnectedService[];
+};
+export type KnowledgeFile = {
+  name: string;
+  relative_path: string;
+  type: string;
+  size: number;
+  modified_at: string;
+  summary: string;
+};
+export type KnowledgeProject = {
+  front_id: number;
+  project: string;
+  folder: string | null;
+  exists: boolean;
+  files: KnowledgeFile[];
+  count: number;
+  profile: string;
+  generated_profile: string;
+};
+export type KnowledgeOverview = {
+  root: string | null;
+  exists: boolean;
+  projects: KnowledgeProject[];
 };
 
 export const stages = {
@@ -479,6 +550,10 @@ export type Calendar = {
   last_sync: string | null;
   error: string;
   events: number;
+  /** Leitura de volta: compromissos da conta exibidos no Monitor. */
+  read_events?: number;
+  read_last_sync?: string | null;
+  read_error?: string;
 };
 export type Attachment = {
   id: number;

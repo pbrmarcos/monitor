@@ -1,6 +1,8 @@
 import { useEffect, useRef, useState } from "react";
 import { Bell, Check, Clock, Plus } from "lucide-react";
-import { api } from "../api";
+import { api, type MonitorNotification } from "../api";
+import { notificationKindLabel } from "./Notifications";
+import type { Page } from "../store";
 import type { Monitor } from "../store";
 import { Callout, Empty, Panel } from "../ui";
 import { Agenda } from "./Agenda";
@@ -12,16 +14,7 @@ export type Reminder = {
   demand_id: number | null;
   status: string;
 };
-export type Notice = {
-  id: number;
-  title: string;
-  body: string;
-  read: boolean;
-  kind: string;
-  created_at: string;
-  demand_id: number | null;
-  desktop_status: string;
-};
+export type Notice = MonitorNotification;
 type Config = {
   summary_enabled: boolean;
   summary_time: string;
@@ -334,7 +327,22 @@ export function Reminders({ m }: { m: Monitor }) {
           />
         )}
       </Panel>
-      <Panel title="Central de avisos">
+      <Panel
+        title="Central de notificações"
+        action={
+          notices.some((n) => !n.read) ? (
+            <button
+              className="ghost sm"
+              disabled={working}
+              onClick={() =>
+                void action(() => api("/notifications/read-all", "POST"))
+              }
+            >
+              Marcar todas como lidas
+            </button>
+          ) : undefined
+        }
+      >
         {notices.length ? (
           notices.map((n) => (
             <div className="row agenda-row" key={n.id}>
@@ -342,19 +350,33 @@ export function Reminders({ m }: { m: Monitor }) {
               <span className="row-body">
                 <strong>
                   {n.title}
-                  {!n.read && " · Novo"}
+                  {!n.read && " · Nova"}
                 </strong>
                 <small>
-                  {label(n.created_at)} ·{" "}
+                  {notificationKindLabel[n.kind] ?? n.kind} ·{" "}
+                  {n.severity === "critica"
+                    ? "Crítica"
+                    : n.severity === "importante"
+                      ? "Importante"
+                      : "Informação"}{" "}
+                  · {label(n.created_at)} ·{" "}
                   {n.desktop_status === "enviada"
-                    ? "Encaminhado ao Windows"
+                    ? "Encaminhada ao Windows"
                     : "Disponível no Monitor"}
                 </small>
                 <p>{n.body}</p>
               </span>
-              {(n.kind === "site" || n.kind === "formulario") && (
-                <button className="sm" onClick={() => m.setPage("Sites")}>
-                  Ver sites e contatos
+              {n.action_page && (
+                <button
+                  className="sm"
+                  onClick={() => {
+                    void action(() =>
+                      api(`/notifications/${n.id}/read`, "POST"),
+                    );
+                    m.setPage(n.action_page as Page);
+                  }}
+                >
+                  Abrir origem
                 </button>
               )}
               {!n.read && (
@@ -366,15 +388,25 @@ export function Reminders({ m }: { m: Monitor }) {
                     )
                   }
                 >
-                  Marcar como lido
+                  Marcar como lida
                 </button>
               )}
+              <button
+                className="ghost sm"
+                onClick={() =>
+                  void action(() =>
+                    api(`/notifications/${n.id}/dismiss`, "POST"),
+                  )
+                }
+              >
+                Dispensar
+              </button>
             </div>
           ))
         ) : (
           <Empty
             icon={Bell}
-            text="Os lembretes e resumos aparecerão aqui, mesmo quando os avisos do Windows estiverem desativados."
+            text="Nada pede a sua atenção agora. Decisões do Emerson, e-mails importantes, falhas e compromissos próximos aparecem aqui, sem repetir."
           />
         )}
       </Panel>

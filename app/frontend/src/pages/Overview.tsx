@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import {
   Activity,
   ArrowRight,
@@ -10,22 +10,21 @@ import {
   Mail,
   Workflow,
 } from "lucide-react";
-import { today } from "../demo";
+import { demoConnected, today } from "../demo";
 import {
   awaitingMail,
   buildPriorities,
   groupLabels,
   groupOrder,
-  mailCounts,
   PriorityItem,
   waitingLabel,
 } from "../priorities";
-import type { AgendaEvent } from "../api";
+import { api, type AgendaEvent, type ConnectedProject } from "../api";
 import type { Monitor } from "../store";
 import { Agenda, agendaFrontLabel } from "./Agenda";
 import { demoAgendaSettings } from "../demo";
 import { EmersonDecisions, EmersonHome, useEmerson } from "./Emerson";
-import { fresh, Site, siteStatus, useSites } from "./Sites";
+import { Site, useSites } from "./Sites";
 import { Avatar, Empty, frontLabel, Panel, sample } from "../ui";
 
 const channelLabel = (channel: string) =>
@@ -278,9 +277,11 @@ export function Overview({ m }: { m: Monitor }) {
               <strong>{nextEvent.title}</strong>
               <small>
                 {relativeWhen(nextEvent.starts_at)}
-                {nextEvent.front_id
-                  ? ` · ${agendaFrontLabel(nextEvent.front_id, demoAgendaSettings)}`
-                  : ""}
+                {nextEvent.source === "google"
+                  ? " · Google Agenda"
+                  : nextEvent.front_id
+                    ? ` · ${agendaFrontLabel(nextEvent.front_id, demoAgendaSettings)}`
+                    : ""}
                 {nextEvent.location ? ` · ${nextEvent.location}` : ""}
               </small>
             </>
@@ -302,7 +303,7 @@ export function Overview({ m }: { m: Monitor }) {
       <EmersonHome m={m} emerson={emerson} />
       <EmersonDecisions m={m} emerson={emerson} />
       <div id="agenda" className="home-agenda">
-        <Agenda m={m} onNextEvent={setNextEvent} />
+        <Agenda m={m} onNextEvent={setNextEvent} variant="home" />
       </div>
       <ProjectsPanel m={m} sites={sites} />
       <PriorityCenter m={m} sites={sites} />
@@ -315,185 +316,142 @@ export function Overview({ m }: { m: Monitor }) {
   );
 }
 
-/** Faixa compacta de projetos: sites, e-mails e números do dia. */
+/** Projetos conectados no mesmo padrão: e-mail, site, agenda, base. */
+const serviceStatusLabel: Record<string, string> = {
+  ok: "Sincronizado",
+  erro: "Com erro",
+  sem_verificacao: "Sem verificação ainda",
+  nao_conectado: "Não conectado",
+  pausado: "Pausado",
+};
+
 export function ProjectsPanel({ m, sites }: { m: Monitor; sites: Site[] }) {
-  const selectedSites = sites.filter(
-    (s) => s.enabled && (!m.front || s.front_id === m.front),
+  const [projects, setProjects] = useState<ConnectedProject[]>(
+    m.preview ? demoConnected : [],
   );
-  const sitesOk = m.preview
-    ? 4
-    : selectedSites.filter((s) => fresh(s) && s.latest?.ok).length;
-  const sitesTotal = m.preview ? 4 : selectedSites.length;
-  const hasMail = m.inbox.length > 0 || m.accounts.length > 0;
-  const counts = mailCounts(m.inbox);
-  const actionable = awaitingMail(m.inbox);
-  const followers = m.social.filter((p) => !m.front || p.front_id === m.front);
-  const stats = [
-    {
-      label: "Demandas abertas",
-      value: m.open.length,
-      caption: `${m.dueToday.length} para hoje ou em atraso`,
-      icon: Workflow,
-      page: "Demandas" as const,
-    },
-    {
-      label: "E-mails esperando você",
-      value: hasMail ? actionable.length : "—",
-      caption: hasMail
-        ? `${counts.acao + counts.importante} importantes ou de ação`
-        : "Nenhuma conta conectada",
-      icon: Mail,
-      page: "E-mails" as const,
-    },
-    {
-      label: "Sites disponíveis",
-      value: sitesTotal ? `${sitesOk} / ${sitesTotal}` : "—",
-      caption: m.preview ? "Dados de demonstração" : "Checagens recentes",
-      icon: Globe,
-      page: "Sites" as const,
-    },
-    {
-      label: "Seguidores no Instagram",
-      value: followers.length
-        ? followers
-            .reduce((sum, p) => sum + (p.followers ?? 0), 0)
-            .toLocaleString("pt-BR")
-        : "—",
-      caption: followers.length
-        ? `${followers.length} ${followers.length === 1 ? "perfil conectado" : "perfis conectados"}`
-        : "Nenhum perfil conectado",
-      icon: Activity,
-      page: "Redes sociais" as const,
-    },
-  ];
+  const [working, setWorking] = useState("");
+  const refresh = useCallback(async () => {
+    if (m.preview) {
+      setProjects(demoConnected);
+      return;
+    }
+    if (!m.connected) return;
+    try {
+      const data = await api<{ projects: ConnectedProject[] }>("/connected");
+      setProjects(data.projects);
+    } catch {
+      /* mantém a última visão conhecida */
+    }
+  }, [m.connected, m.preview]);
+  useEffect(() => {
+    void refresh();
+  }, [refresh]);
+  async function run(action: string, ref: number | null) {
+    setWorking(`${action}:${ref ?? ""}`);
+    try {
+      if (action === "sync_email") await api("/emails/sync", "POST");
+      else if (action === "check_site" && ref)
+        await api(`/sites/${ref}/check`, "POST");
+      else if (action === "sync_calendar") await api("/calendar/sync", "POST");
+      else if (action === "sync_relay") await api("/relay/sync", "POST");
+      m.setNotice("Sincronização concluída.");
+      await refresh();
+      void m.refreshInbox().catch(() => {});
+    } catch (e) {
+      m.fail(e);
+    } finally {
+      setWorking("");
+    }
+  }
+  const visibleProjects = projects.filter(
+    (project) => !m.front || project.front_id === m.front || project.front_id === 101,
+  );
   return (
     <Panel
       title="Seus projetos conectados"
-      action={m.preview ? sample : undefined}
+      action={
+        m.preview ? (
+          sample
+        ) : (
+          <button className="ghost sm" onClick={() => void refresh()}>
+            Atualizar visão
+          </button>
+        )
+      }
     >
-      <div className="projects-strip">
-        <div className="projects-stats">
-          {stats.map(({ label, value, caption, icon: Icon, page }) => (
-            <button
-              key={label}
-              className="project-stat"
-              onClick={() => m.setPage(page)}
-            >
-              <span>
-                <Icon size={15} aria-hidden /> {label}
+      <div className="connected-grid">
+        {visibleProjects.map((project) => (
+          <section
+            key={project.front_id}
+            className="connected-project"
+            aria-label={`Projeto ${project.project}`}
+          >
+            <header>
+              <strong>{project.project}</strong>
+              <span
+                className={`badge${project.status === "erro" ? " danger" : project.status === "ok" ? " success" : ""}`}
+              >
+                {serviceStatusLabel[project.status] ?? project.status}
               </span>
-              <strong>{value}</strong>
-              <small>{caption}</small>
-            </button>
-          ))}
-        </div>
-        <div className="projects-lists">
-          <section aria-label="Sites conectados">
-            <div className="split">
-              <h3>
-                <Globe size={16} aria-hidden /> Sites
-              </h3>
-              <button className="ghost sm" onClick={() => m.setPage("Sites")}>
-                Gerenciar
-              </button>
-            </div>
-            {m.preview ? (
-              [1, 2, 3, 4]
-                .filter((n) => !m.front || m.front === n)
-                .map((n) => (
-                  <div className="row compact" key={n}>
-                    <span className="row-body">
-                      <strong>{frontLabel(n)}</strong>
-                      <small>Online · {180 + n * 17} ms</small>
-                    </span>
-                    <span className="dot" />
-                  </div>
-                ))
-            ) : selectedSites.length ? (
-              selectedSites.slice(0, 5).map((site) => (
-                <button
-                  className="row compact"
-                  key={site.id}
-                  onClick={() => m.setPage("Sites")}
-                >
-                  <span className="row-body">
-                    <strong className="truncate">{site.name}</strong>
-                    <small className="truncate">
-                      {frontLabel(site.front_id)} · {siteStatus(site)}
-                    </small>
-                  </span>
-                  <span
-                    className={`dot${fresh(site) && site.latest?.ok ? "" : " off"}`}
-                  />
-                </button>
-              ))
-            ) : (
-              <Empty icon={Globe} text="Nenhum site conectado ainda.">
-                <button className="sm" onClick={() => m.setPage("Sites")}>
-                  Conectar site
-                </button>
-              </Empty>
-            )}
+            </header>
+            {project.services.map((service, index) => (
+              <div className="connected-service" key={`${service.kind}-${index}`}>
+                <span
+                  className={`dot${service.status === "ok" ? "" : service.status === "erro" ? " danger" : " off"}`}
+                  aria-hidden
+                />
+                <span className="row-body">
+                  <strong className="truncate">
+                    {service.label} · {service.name}
+                  </strong>
+                  <small className="truncate">
+                    {serviceStatusLabel[service.status] ?? service.status}
+                    {service.last_sync
+                      ? ` · ${new Date(service.last_sync).toLocaleString("pt-BR", { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" })}`
+                      : " · sem verificação ainda"}
+                    {service.detail ? ` · ${service.detail}` : ""}
+                  </small>
+                  {service.error && (
+                    <small className="connected-error">{service.error}</small>
+                  )}
+                </span>
+                {["sync_email", "check_site", "sync_calendar", "sync_relay"].includes(
+                  service.action,
+                ) && !m.preview ? (
+                  <button
+                    className="ghost sm"
+                    disabled={working === `${service.action}:${service.ref ?? ""}`}
+                    onClick={() => void run(service.action, service.ref)}
+                  >
+                    {service.action === "check_site" ? "Verificar" : "Sincronizar"}
+                  </button>
+                ) : service.action === "open_files" ? (
+                  <button className="ghost sm" onClick={() => m.setPage("Arquivos")}>
+                    Arquivos
+                  </button>
+                ) : service.action === "open_sites" ? (
+                  <button className="ghost sm" onClick={() => m.setPage("Sites")}>
+                    Conectar
+                  </button>
+                ) : service.action === "open_social" ? (
+                  <button className="ghost sm" onClick={() => m.setPage("Redes sociais")}>
+                    Abrir
+                  </button>
+                ) : service.action === "open_settings" ? (
+                  <button className="ghost sm" onClick={() => m.setPage("Configurações")}>
+                    Conectar
+                  </button>
+                ) : null}
+              </div>
+            ))}
           </section>
-          <section aria-label="Contas de e-mail conectadas">
-            <div className="split">
-              <h3>
-                <Mail size={16} aria-hidden /> Contas de e-mail
-              </h3>
-              <button
-                className="ghost sm"
-                onClick={() => m.setPage("Configurações")}
-              >
-                Conectar outra conta
-              </button>
-            </div>
-            {m.preview ? (
-              [1, 2, 3, 4]
-                .filter((n) => !m.front || m.front === n)
-                .map((n) => (
-                  <div className="row compact" key={n}>
-                    <span className="row-body">
-                      <strong className="truncate">
-                        contato@
-                        {["rochacomercial", "nextlink", "carteirapronta", "webq"][n - 1]}
-                        .example
-                      </strong>
-                      <small>{frontLabel(n)} · lendo</small>
-                    </span>
-                    <span className="dot" />
-                  </div>
-                ))
-            ) : m.accounts.length ? (
-              m.accounts.slice(0, 5).map((account) => (
-                <div className="row compact" key={account.id}>
-                  <span className="row-body">
-                    <strong className="truncate">{account.address}</strong>
-                    <small className="truncate">
-                      {frontLabel(account.front_id)} · {account.status}
-                    </small>
-                  </span>
-                </div>
-              ))
-            ) : (
-              <Empty
-                icon={Mail}
-                text="Nenhuma conta de e-mail conectada. O Monitor só lê as caixas, nunca altera."
-              >
-                <button
-                  className="sm"
-                  onClick={() => m.setPage("Configurações")}
-                >
-                  Conectar conta de e-mail
-                </button>
-              </Empty>
-            )}
-          </section>
-        </div>
-        <button className="panel-foot" onClick={() => m.setPage("Sites")}>
-          Ver monitoramento completo
-          <ArrowRight size={16} />
-        </button>
+        ))}
       </div>
+      <p className="connected-note">
+        Mesmo padrão para e-mail, site, agenda e base de conhecimento de cada
+        projeto. A conta do Google Agenda conectada fica como está; os
+        compromissos dela aparecem na agenda acima.
+      </p>
     </Panel>
   );
 }

@@ -390,6 +390,10 @@ export function Updates({ version }: { version: string }) {
       const found = (await check()) as UpdateHandle | null;
       update.current = found;
       setState(found ? "available" : "current");
+      if (found)
+        void api("/notifications/update-available", "POST", {
+          version: found.version,
+        }).catch(() => {});
     } catch {
       setState("error");
       setMessage(
