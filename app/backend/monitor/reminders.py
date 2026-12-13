@@ -58,7 +58,7 @@ def link_demand(db: Session, demand: Demand):
     item = db.exec(select(Reminder).where(Reminder.origin_key == demand.origin_ref, Reminder.demand_id == None)).first()
     if item:
         item.demand_id = demand.id
-        if demand.stage in ('ganho', 'perdido') and item.status in ('pendente', 'disparado'):
+        if demand.stage in ('ganho', 'perdido', 'concluida') and item.status in ('pendente', 'disparado'):
             item.status = 'concluido'
             withdraw_notices(db, item.id)
         db.add(item)
@@ -102,7 +102,7 @@ def generate(engine, instant: datetime | None = None, demo: bool = False):
                 db.flush()
             for item in db.exec(select(Reminder).where(Reminder.status == 'pendente', Reminder.when <= instant)).all():
                 demand = db.get(Demand, item.demand_id) if item.demand_id else None
-                if demand and demand.stage in ('ganho', 'perdido'):
+                if demand and demand.stage in ('ganho', 'perdido', 'concluida'):
                     item.status = 'concluido'
                     db.add(item)
                     continue
@@ -115,13 +115,8 @@ def generate(engine, instant: datetime | None = None, demo: bool = False):
                                   desktop_status='pendente' if config['notifications_enabled'] and not demo else 'silenciada'))
                 item.status = 'disparado'
                 db.add(item)
-            if config['summary_enabled'] and not demo and local.weekday() < 5 and local.strftime('%H:%M') >= config['summary_time']:
-                key = f'summary:{local.date().isoformat()}'
-                if not db.exec(select(Notice).where(Notice.key == key)).first():
-                    data = summary(db, instant)
-                    db.add(Notice(key=key, kind='resumo', title='Seu resumo diário está pronto', body=data['body'],
-                                  source_type='summary', action_page='Visão geral',
-                                  created_at=instant, desktop_status='pendente' if config['notifications_enabled'] else 'silenciada'))
+            # Resumo diário não entra no sino (poda): fica na tela de
+            # lembretes/visão geral.
             notification_center.generate_local(db, instant, demo=demo)
             db.commit()
     finally:

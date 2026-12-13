@@ -23,31 +23,34 @@ from sqlalchemy import text
 from sqlalchemy.schema import CreateTable, CreateIndex
 from sqlmodel import Session, SQLModel, create_engine, select
 
-from . import ai, replies, voice as voice_module, assistant, connected, gcal, inbox, knowledge, mail, prefs, social, storage, reminders, agenda_api, sites, forms, emerson
+from . import ai, replies, voice as voice_module, assistant, connected, gcal, inbox, knowledge, mail, prefs, social, storage, reminders, agenda_api, sites, forms, emerson, triage, prep, demand_files, leads
 from .models import AiJob, Demand, Email, EmailAccount, EmailAnalysis, EmailDraft, EmailStyle, SentEmail, Event, Setting, Suggestion, as_utc, now
 from .models import Conversation, ChatTurn, AssistantRule, Reminder
 from .secrets_store import KeyringStore, MemoryStore, SecretError
 from .llm_runtime import ModelRuntime
 
-VERSION = '0.14.0-alpha.2'
-Stage = Literal['novo', 'qualificacao', 'preparar_proposta', 'proposta_enviada', 'acompanhar', 'ganho', 'perdido']
+VERSION = '0.14.0-alpha.3'
+Stage = Literal['novo', 'qualificacao', 'preparar_proposta', 'proposta_enviada', 'aguardando_retorno', 'acompanhar', 'concluida', 'ganho', 'perdido']
 
 
 class DemandInput(BaseModel):
     title: str = Field(min_length=1, max_length=200)
-    front_id: int = Field(ge=1, le=4)
+    front_id: int = Field(ge=1, le=104)
     contact: str = Field(default='', max_length=200)
-    channel: Literal['manual', 'email', 'formulario', 'instagram', 'whatsapp'] = 'manual'
+    channel: Literal['manual', 'email', 'formulario', 'instagram', 'whatsapp', 'emerson', 'agenda', 'crm'] = 'manual'
+    origin_kind: Literal['manual', 'email', 'emerson', 'formulario', 'instagram', 'whatsapp', 'agenda', 'crm'] = 'manual'
     stage: Stage = 'novo'
     priority: Literal['normal', 'alta'] = 'normal'
     due: date | None = None
     next_action: str = Field(default='', max_length=2000)
     return_date: date | None = None
     summary: str = Field(default='', max_length=6000)
-    origin_ref: str = Field(default='', max_length=60, pattern=r'^((email|form|instagram):\d+)?$')
+    origin_ref: str = Field(default='', max_length=120, pattern=r'^((email|form|instagram|crm|agenda):[\w:.-]+)?$')
 
     @model_validator(mode='after')
     def validate_demand(self):
+        if self.front_id not in (1, 2, 3, 4, 101, 102, 103, 104):
+            raise ValueError('Frente desconhecida.')
         self.title = self.title.strip()
         if not self.title:
             raise ValueError('Informe um título.')
@@ -60,6 +63,8 @@ class SettingsInput(BaseModel):
     model: str | None = Field(default=None, min_length=1, max_length=100, pattern=r'^[a-zA-Z0-9_.:/-]+$')
     priority_senders: list[str] | None = Field(default=None, max_length=100)
     keep_model_warm: bool | None = None
+    triage_auto: bool | None = None
+    triage_mark_imap: bool | None = None
 
 
 class ModelInput(BaseModel):
@@ -136,6 +141,21 @@ def migrate(engine):
                                  'metrics_complete': 'BOOLEAN NOT NULL DEFAULT 1'}.items():
             if name not in social_columns:
                 connection.execute(text(f'ALTER TABLE socialprofile ADD COLUMN {name} {definition}'))
+        # Versão 16: triagem automática (lido/demanda/decisão + regras
+        # aprendidas em triagerule/triagelog via create_all) e origem
+        # padronizada das demandas (manual/e-mail/Emerson/CRM futuro).
+        demand_columns = {row[1] for row in connection.execute(text('PRAGMA table_info(demand)'))}
+        for name, definition in {'origin_kind': "VARCHAR NOT NULL DEFAULT 'manual'",
+                                 'feedback': "VARCHAR NOT NULL DEFAULT ''"}.items():
+            if name not in demand_columns:
+                connection.execute(text(f'ALTER TABLE demand ADD COLUMN {name} {definition}'))
+        email_columns = {row[1] for row in connection.execute(text('PRAGMA table_info(email)'))}
+        for name, definition in {'monitor_read': 'BOOLEAN NOT NULL DEFAULT 0',
+                                 'read_at': 'DATETIME',
+                                 'triage_status': "VARCHAR NOT NULL DEFAULT ''",
+                                 'imap_seen': 'BOOLEAN NOT NULL DEFAULT 0'}.items():
+            if name not in email_columns:
+                connection.execute(text(f'ALTER TABLE email ADD COLUMN {name} {definition}'))
         preserve_identifiers(connection, (Demand, Reminder))
         skill_columns = {row[1] for row in connection.execute(text('PRAGMA table_info(assistantskill)'))}
         for name in ('source_markdown', 'source_name'):
@@ -164,10 +184,11 @@ def migrate(engine):
                                  'source_type': "VARCHAR NOT NULL DEFAULT ''",
                                  'source_ref': "VARCHAR NOT NULL DEFAULT ''",
                                  'action_page': "VARCHAR NOT NULL DEFAULT ''",
-                                 'dismissed_at': 'DATETIME'}.items():
+                                 'dismissed_at': 'DATETIME',
+                                 'whatsapp_status': "VARCHAR NOT NULL DEFAULT ''"}.items():
             if name not in notice_columns:
                 connection.execute(text(f'ALTER TABLE notice ADD COLUMN {name} {definition}'))
-        for version in (1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15):  # 13: ponte; 14: agenda; 15: notificações
+        for version in (1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16):  # 13: ponte; 14: agenda; 15: notificações; 16: triagem
             connection.execute(text('INSERT OR IGNORE INTO schema_migrations VALUES (:v)'), {'v': version})
 
 
@@ -288,6 +309,8 @@ def create_app(data_dir: Path | None = None, token: str | None = None, demo: boo
                 scheduler.add_job(lambda: emerson.sync(engine, vault), IntervalTrigger(minutes=1), next_run_time=start + timedelta(seconds=6))
                 scheduler.add_job(lambda: inbox.sync_all(engine, vault, connector), IntervalTrigger(minutes=2), next_run_time=start)
                 scheduler.add_job(lambda: inbox.process_queue(engine), IntervalTrigger(seconds=20), next_run_time=start)
+                scheduler.add_job(lambda: triage.run_pending(engine, vault, connector), IntervalTrigger(minutes=1), next_run_time=start + timedelta(seconds=10))
+                scheduler.add_job(lambda: prep.run_local(engine), IntervalTrigger(minutes=30), next_run_time=start + timedelta(seconds=20))
                 scheduler.add_job(learn_writing, IntervalTrigger(minutes=30), next_run_time=start + timedelta(seconds=45))
                 scheduler.add_job(lambda: gcal.sync(engine, vault), IntervalTrigger(minutes=2), next_run_time=start + timedelta(seconds=12))
                 scheduler.add_job(lambda: social.sync(engine, vault), IntervalTrigger(minutes=15), next_run_time=start + timedelta(seconds=20), id='social-15min')
@@ -314,6 +337,9 @@ def create_app(data_dir: Path | None = None, token: str | None = None, demo: boo
     app.include_router(replies.router(engine, session, vault, connector, demo))
     app.include_router(voice_module.router(voice, session, demo))
     app.include_router(assistant.router(engine, session, vault=vault, demo=demo))
+    app.include_router(triage.router(engine, session, vault, demo, connector))
+    app.include_router(demand_files.router(engine, session, files_dir, demo))
+    app.include_router(leads.router(engine, session, demo))
 
     @app.exception_handler(RequestValidationError)
     async def validation_error(request, error):
@@ -422,7 +448,9 @@ def create_app(data_dir: Path | None = None, token: str | None = None, demo: boo
     @app.get('/settings')
     def settings(db: Session = Depends(session)):
         return {'model': inbox.setting(db, 'model', ai.DEFAULT_MODEL), 'priority_senders': inbox.priority_senders(db),
-                'keep_model_warm': inbox.setting(db, 'keep_model_warm', 'true') == 'true'}
+                'keep_model_warm': inbox.setting(db, 'keep_model_warm', 'true') == 'true',
+                'triage_auto': triage.auto_enabled(db),
+                'triage_mark_imap': triage.mark_imap_enabled(db)}
 
     @app.put('/settings')
     def save_settings(payload: SettingsInput, background: BackgroundTasks, db: Session = Depends(session)):
@@ -433,6 +461,10 @@ def create_app(data_dir: Path | None = None, token: str | None = None, demo: boo
             db.merge(Setting(key='priority_senders', value=json.dumps(cleaned)))
         if payload.keep_model_warm is not None:
             db.merge(Setting(key='keep_model_warm', value=str(payload.keep_model_warm).lower()))
+        if payload.triage_auto is not None:
+            db.merge(Setting(key='triage_auto', value=str(payload.triage_auto).lower()))
+        if payload.triage_mark_imap is not None:
+            db.merge(Setting(key='triage_mark_imap', value=str(payload.triage_mark_imap).lower()))
         db.commit()
         if workers and not demo and (payload.model is not None or payload.keep_model_warm is True):
             background.add_task(model_runtime.launch)
@@ -548,7 +580,8 @@ def create_app(data_dir: Path | None = None, token: str | None = None, demo: boo
     def sync_now():
         real_accounts_only()
         created = inbox.sync_all(engine, vault, connector)
-        threading.Thread(target=inbox.process_queue, args=(engine,), daemon=True).start()
+        threading.Thread(target=lambda: (inbox.process_queue(engine),
+                                         triage.run_pending(engine, vault, connector)), daemon=True).start()
         threading.Thread(target=learn_writing, daemon=True).start()
         return {'new': created}
 
@@ -570,6 +603,8 @@ def create_app(data_dir: Path | None = None, token: str | None = None, demo: boo
                 'date': as_utc(message.date), 'body': message.body_text, 'has_attachments': message.has_attachments,
                 'analysis_status': message.analysis_status, 'analysis': analysis.model_dump(exclude={'email_id'}) if analysis else None,
                 'demand_id': linked.get(f'email:{message.id}'), 'suggestion_id': pending.get(message.id),
+                'monitor_read': message.monitor_read, 'triage_status': message.triage_status,
+                'imap_seen': message.imap_seen,
             })
         return result
 
@@ -616,7 +651,7 @@ def create_app(data_dir: Path | None = None, token: str | None = None, demo: boo
             db.refresh(duplicate)
             return duplicate
         demand = Demand(title=item.title, front_id=item.front_id, contact=item.contact, channel='email',
-                        due=item.due, summary=item.summary, origin_ref=f'email:{item.email_id}', created_by='ia')
+                        due=item.due, summary=item.summary, origin_ref=f'email:{item.email_id}', origin_kind='email', created_by='ia')
         db.add(demand)
         db.flush()
         db.add(Event(demand_id=demand.id, description='Demanda sugerida pela análise do e-mail e aceita pelo usuário.'))

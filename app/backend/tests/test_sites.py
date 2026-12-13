@@ -32,7 +32,7 @@ def test_site_incident_recovery_ssl_and_restart(tmp_path):
         assert api.get(f'/sites/{identifier}/history').json()['incidents'][0]['closed_at']
     with TestClient(create_app(tmp_path, 'session', False), headers=headers) as api:
         assert api.get('/sites').json()[0]['samples'] == 3
-        assert len(api.get('/notifications').json()) == 3
+        assert len(api.get('/notifications').json()) == 2  # falha + SSL; 'voltou' não avisa
         api.put(f'/sites/{identifier}', json={**payload, 'expected_text': 'Outro texto'})
         assert api.get('/sites').json()[0]['samples'] == 0  # no mixing of distinct rules
         assert api.delete(f'/sites/{identifier}').status_code == 204

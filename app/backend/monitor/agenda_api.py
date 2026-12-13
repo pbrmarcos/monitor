@@ -6,7 +6,7 @@ cada item com um `ref` estável ('event:1', 'reminder:2', 'demand:3', 'google:<i
 - AgendaEvent: compromisso de verdade (frentes de trabalho 1-4 e pessoais >=101);
 - Reminder pendente/disparado: tarefa/lembrete com hora;
 - Demand com `due`: prazo do Kanban, exibido como dia inteiro (all_day);
-- Google Agenda (source='google', read_only): compromissos da agenda principal
+- Google Agenda (source='google', read_only): compromissos das agendas selecionadas
   da conta conectada, lidos de volta sem duplicar os eventos do Monitor.
   Editar/excluir/concluir/duplicar um item do Google responde 409: a edição
   continua no Google nesta versão. Sem conta ou com erro de leitura, os itens
@@ -49,7 +49,7 @@ DEFAULT_PERSONAL_FRONTS = [
     {'id': 103, 'name': 'Finanças', 'color': '#0e7490'},
     {'id': 104, 'name': 'Casa', 'color': '#64748b'},
 ]
-UI_DEFAULTS = {'view': 'semana', 'show_weekend': True, 'day_start': 7, 'day_end': 21,
+UI_DEFAULTS = {'view': 'mes', 'show_weekend': True, 'day_start': 7, 'day_end': 21,
                'default_duration': 60, 'default_front': 1, 'hidden_fronts': [],
                'personal_fronts': DEFAULT_PERSONAL_FRONTS}
 
@@ -421,17 +421,34 @@ def router(engine, session, demo, vault=None):
                     db: Session = Depends(session)):
         start, end = _aware(start), _aware(end)
         entries = unified_events(db, start, end)
-        google = {'connected': False, 'email': '', 'error': '', 'read_only': True, 'count': 0}
+        google = {'connected': False, 'email': '', 'error': '', 'read_only': True,
+                  'count': 0, 'configured': False, 'diagnosis': 'nao_conectado',
+                  'window_start': start, 'window_end': end, 'last_sync': None,
+                  'calendars': [], 'calendars_error': ''}
         if not demo and vault is not None:
             read = gcal.list_events(engine, vault, start, end,
                                     reminders.settings(db)['timezone'])
             google = {'connected': read['connected'], 'email': read['email'],
                       'error': read['error'], 'read_only': True,
-                      'count': len(read['events'])}
+                      'count': len(read['events']),
+                      'configured': read.get('configured', False),
+                      'diagnosis': read.get('diagnosis', ''),
+                      'window_start': read.get('window_start'),
+                      'window_end': read.get('window_end'),
+                      'last_sync': read.get('last_sync'),
+                      'calendars': read.get('calendars', []),
+                      'calendars_error': read.get('calendars_error', '')}
             entries += [e for e in read['events']
                         if (start is None or e['ends_at'] > start)
                         and (end is None or e['starts_at'] < end)]
             entries.sort(key=lambda e: (e['starts_at'], not e['all_day'], e['ref']))
+        if not demo:
+            # Compromisso que exige preparo vira demanda explicada
+            # (exame/consulta, férias, reserva), sem duplicar.
+            from . import prep
+            if prep.generate(db, [e for e in entries
+                                  if e.get('source') in ('event', 'google')]):
+                db.commit()
         return {'events': entries, 'settings': ui_settings(db), 'google': google}
 
     @api.post('/agenda/events', status_code=201)
@@ -631,6 +648,20 @@ def router(engine, session, demo, vault=None):
             items = [n for n in items if n.dismissed_at is None]
         return [notification_center.output(n) for n in items]
 
+    @api.get('/notifications/whatsapp')
+    def whatsapp_config(db: Session = Depends(session)):
+        return {**notification_center.whatsapp_config(db),
+                'bridge_connected': False,
+                'state': 'aguardando ponte/WhatsApp conectado — '
+                         'nenhum envio ativo'}
+
+    @api.put('/notifications/whatsapp')
+    def save_whatsapp_config(payload: dict, db: Session = Depends(session)):
+        config = notification_center.save_whatsapp_config(db, payload)
+        notification_center.generate_local(db)
+        db.commit()
+        return config
+
     @api.get('/notifications/summary')
     def notices_summary(db: Session = Depends(session)):
         notification_center.generate_local(db, demo=demo)
@@ -682,15 +713,8 @@ def router(engine, session, demo, vault=None):
     @api.post('/notifications/update-available', status_code=201)
     def update_available(payload: UpdateNoticeInput,
                          db: Session = Depends(session)):
-        created = notification_center.ensure(
-            db, key=f'atualizacao:{payload.version}', kind='atualizacao',
-            title='Atualização do Monitor disponível',
-            body=f'Versão {payload.version} pronta para instalar em '
-                 'Configurações › Versão e atualizações.',
-            severity='info', source_type='update', source_ref=payload.version,
-            action_page='Configurações')
-        db.commit()
-        return {'created': created}
+        # Poda: atualização não entra no sino; fica em Configurações.
+        return {'created': False}
 
     @api.get('/notifications/desktop')
     def delivery(db: Session = Depends(session)):

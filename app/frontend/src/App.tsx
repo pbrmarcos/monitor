@@ -7,9 +7,6 @@ import {
   Globe,
   LayoutDashboard,
   Mail,
-  MessageSquare,
-  PanelRightClose,
-  PanelRightOpen,
   Plus,
   Search,
   Settings,
@@ -20,13 +17,8 @@ import {
 import { api, stages } from "./api";
 import { DemandModal, DemandSheet } from "./DemandModal";
 import { Demands } from "./pages/Demands";
+import { Leads } from "./pages/Leads";
 import { Emails } from "./pages/Emails";
-import {
-  AssistantHeader,
-  AssistantPage,
-  Chat,
-  useAssistant,
-} from "./pages/Assistant";
 import { Files } from "./pages/Other";
 import { Social } from "./pages/Social";
 import { Sites } from "./pages/Sites";
@@ -58,6 +50,11 @@ const nav: Record<Page, { icon: typeof Mail; title: string; lead: string }> = {
     title: "Tudo sob controle.",
     lead: "Menos ruído. Mais foco no que precisa de você.",
   },
+  Leads: {
+    icon: Workflow,
+    title: "Leads da Rocha Comercial.",
+    lead: "Pipeline preparado para janeiro — aguardando chip/aparelhos, nenhum envio ativo.",
+  },
   Demandas: {
     icon: Workflow,
     title: "Cada oportunidade, um próximo passo.",
@@ -83,11 +80,6 @@ const nav: Record<Page, { icon: typeof Mail; title: string; lead: string }> = {
     title: "Tudo no lugar certo.",
     lead: "Backups, exportações e documentos na sua pasta da nuvem.",
   },
-  Assistente: {
-    icon: MessageSquare,
-    title: "Pense junto com seu assistente.",
-    lead: "Um espaço para conversar, explorar ideias e tirar dúvidas sobre qualquer assunto com sua IA local.",
-  },
   Emerson: {
     icon: Sparkles,
     title: "Seu dia, priorizado pelo Emerson.",
@@ -96,7 +88,7 @@ const nav: Record<Page, { icon: typeof Mail; title: string; lead: string }> = {
   Configurações: {
     icon: Settings,
     title: "Do seu jeito.",
-    lead: "Pasta de arquivos, contas, IA local, aparência e atualizações.",
+    lead: "Pasta de arquivos, contas, triagem local, aparência e atualizações.",
   },
 };
 const withFronts: Page[] = [
@@ -113,7 +105,6 @@ const withSearch: Page[] = ["Visão geral", "Demandas", "Arquivos"];
 export default function App() {
   const m = useMonitor();
   const [history, setHistory] = useState<HistoryEvent[]>([]);
-  const assistant = useAssistant(m);
   const notifications = useNotifications(m);
   const { detail, connected } = m;
   useEffect(() => {
@@ -124,30 +115,11 @@ export default function App() {
       .catch(() => {});
   }, [detail, connected]);
 
-  // Agenda é o foco da home: o assistente local começa recolhido (sem coluna
-  // direita espremendo a agenda) e só abre se o Marcos pedir.
-  const [assistantOpen, setAssistantOpen] = useState(() => {
-    try {
-      return localStorage.getItem("monitor:assistant") === "open";
-    } catch {
-      return false;
-    }
-  });
-  const toggleAssistant = () =>
-    setAssistantOpen((open) => {
-      try {
-        localStorage.setItem("monitor:assistant", open ? "closed" : "open");
-      } catch {
-        /* sem armazenamento: o estado vale só nesta sessão */
-      }
-      return !open;
-    });
   const ready = m.connected || m.preview;
   const overview = m.page === "Visão geral" && ready;
-  const showAssistant = overview && assistantOpen;
   const current = nav[m.page];
   return (
-    <div className={`app ${showAssistant ? "with-assistant" : ""}`}>
+    <div className="app">
       <aside className="sidebar">
         <a
           className="brand"
@@ -193,13 +165,20 @@ export default function App() {
             <span className={`dot ${m.connected ? "cyan" : "off"}`} />
             {m.connected ? "Backend local conectado" : "Prévia da interface"}
           </div>
-          <div>
+          <button
+            className="sidebar-user"
+            onClick={() => {
+              m.setSettingsTab("Personalização");
+              m.setPage("Configurações");
+            }}
+            title="Abrir Personalização"
+          >
             <Avatar src={m.prefs.avatar} name={m.prefs.name} />
             <span>
               <strong>{m.prefs.name}</strong>
               {m.prefs.tagline}
             </span>
-          </div>
+          </button>
         </div>
       </aside>
       <main className="main">
@@ -224,18 +203,10 @@ export default function App() {
               {overview && (
                 <button
                   className="ghost"
-                  onClick={toggleAssistant}
-                  aria-expanded={assistantOpen}
-                  aria-label={
-                    assistantOpen ? "Recolher assistente" : "Abrir assistente"
-                  }
+                  onClick={() => m.setPage("Emerson")}
                 >
-                  {assistantOpen ? (
-                    <PanelRightClose size={18} />
-                  ) : (
-                    <PanelRightOpen size={18} />
-                  )}
-                  Assistente
+                  <Sparkles size={18} aria-hidden />
+                  Emerson
                 </button>
               )}
               <button
@@ -336,24 +307,18 @@ export default function App() {
               )}
               {m.page === "Visão geral" && <Overview m={m} />}
               {m.page === "Demandas" && <Demands m={m} />}
+              {m.page === "Leads" && <Leads m={m} />}
               {m.page === "Lembretes" && <Reminders m={m} />}
               {m.page === "E-mails" && <Emails m={m} />}
               {m.page === "Sites" && <Sites m={m} />}
               {m.page === "Redes sociais" && <Social m={m} />}
               {m.page === "Arquivos" && <Files m={m} />}
-              {m.page === "Assistente" && <AssistantPage a={assistant} />}
               {m.page === "Emerson" && <Emerson m={m} />}
               {m.page === "Configurações" && <SettingsPage m={m} />}
             </>
           )}
         </div>
       </main>
-      {showAssistant && (
-        <aside className="assistant" aria-label="Assistente">
-          <AssistantHeader a={assistant} />
-          <Chat chat={assistant.work} compact />
-        </aside>
-      )}
       {m.notice && (
         <div role="status" className="toast">
           <span className="dot" />
@@ -386,6 +351,10 @@ export default function App() {
             const order = Object.keys(stages);
             const next = order[order.indexOf(m.detail!.stage) + 1];
             if (next) m.moveDemand(m.detail!, next);
+          }}
+          onStage={(stage) => {
+            m.moveDemand(m.detail!, stage);
+            m.setDetail({ ...m.detail!, stage });
           }}
           onRemove={() => void m.removeDemand(m.detail!)}
           onRemind={() => {

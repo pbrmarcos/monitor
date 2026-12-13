@@ -1,23 +1,23 @@
-"""Central de notificações: um registro persistente, deduplicado por chave.
+"""Central de notificações: só o acionável, deduplicado por chave.
 
-Tipos (kind): emerson, decisao, feedback, compromisso, email, site,
-formulario, sincronizacao, atualizacao, lembrete, resumo, instagram.
-Severidades: critica (site fora, erro de sync), importante (decisão,
-e-mail de ação, compromisso próximo), info (briefing, resumo, atualização).
+Poda forte (feedback do Marcos): a maioria dos avisos não prestava para
+nada. Entra apenas: falha crítica (site fora, erro de sincronização),
+compromisso começando em até 60 minutos, decisão/feedback pendente do
+Emerson e resposta nova do Emerson. Briefing, resumo, e-mail importante
+(vira demanda na triagem), formulário (vira demanda) e atualização NÃO
+geram notificação — ficam nas telas próprias/log silencioso. Meta: sino
+perto de zero em dia normal.
 
-Regra anti-spam: cada evento real tem uma chave única (ex.: email:42,
-site:down:7, compromisso:event:9:2026-12-13). Gerar de novo nunca duplica,
-e dispensar uma notificação não faz ela renascer na próxima rodada.
-Só entra o que pede atenção: e-mail importante/de ação já triado, decisão
-pendente do Emerson, compromisso começando em até 60 minutos, falha real.
+Regra anti-spam: cada evento real tem uma chave única. Gerar de novo
+nunca duplica, e dispensar não faz renascer na próxima rodada.
 """
+import json
 from datetime import timedelta
 
 from sqlmodel import Session, select
 
-from .models import (AgendaEvent, Email, EmailAccount, EmailAnalysis,
-                     EmersonBriefing, EmersonEmailReview, EmersonQuestion,
-                     EmersonSuggestion, FormEntry, Notice, Setting, Site,
+from .models import (AgendaEvent, Demand, EmailAccount, EmersonQuestion,
+                     EmersonSuggestion, Notice, Setting, Site,
                      SiteIncident, as_utc, now)
 
 SEVERITIES = ('critica', 'importante', 'info')
@@ -61,19 +61,25 @@ def generate_local(db: Session, instant=None, demo=False) -> int:
     instant = as_utc(instant or now())
     desktop = 'silenciada' if demo else 'pendente'
     created = 0
+    # Poda das antigas: avisos informativos/e-mail/formulário não lidos
+    # somem da central (continuam no banco como histórico dispensado).
+    for old in db.exec(select(Notice).where(
+            Notice.read == False,  # noqa: E712
+            Notice.dismissed_at == None)).all():  # noqa: E711
+        if (old.severity == 'info'
+                or old.kind in ('email', 'formulario', 'resumo',
+                                'atualizacao', 'instagram')
+                or old.key.startswith('emerson-briefing:')
+                or old.key.startswith('emerson-email-review:')):
+            old.dismissed_at = instant
+            old.read = True
+            db.add(old)
 
     def add(**kwargs):
         nonlocal created
         created += ensure(db, desktop=desktop, instant=instant, **kwargs)
 
-    # Emerson: briefing mais recente, decisões pendentes, respostas novas.
-    briefing = db.exec(select(EmersonBriefing).order_by(
-        EmersonBriefing.id.desc())).first()
-    if briefing:
-        add(key=f'emerson-briefing:{briefing.id}', kind='emerson',
-            title='Novo briefing do Emerson', body=briefing.title,
-            severity='info', source_type='briefing', source_ref=briefing.id,
-            action_page='Emerson')
+    # Emerson: decisões pendentes e respostas novas (briefing não avisa).
     for item in db.exec(select(EmersonSuggestion).where(
             EmersonSuggestion.status == 'pendente')).all():
         if item.kind == 'feedback':
@@ -96,40 +102,10 @@ def generate_local(db: Session, instant=None, demo=False) -> int:
             source_type='question', source_ref=question.id,
             action_page='Emerson')
 
-    # E-mails importantes já triados (recentes, para não inundar ao atualizar).
-    accounts = {a.id: a for a in db.exec(select(EmailAccount)).all()}
-    analyses = db.exec(select(EmailAnalysis).where(
-        EmailAnalysis.importancia.in_(('acao', 'importante')),
-        EmailAnalysis.provisional == False)).all()  # noqa: E712
-    for analysis in analyses:
-        message = db.get(Email, analysis.email_id)
-        if not message or message.folder != 'INBOX':
-            continue
-        when = as_utc(message.date) if message.date else None
-        if when and when < instant - timedelta(days=RECENT_DAYS):
-            continue
-        account = accounts.get(message.account_id)
-        add(key=f'email-importante:{message.id}', kind='email',
-            title=('E-mail para agir' if analysis.importancia == 'acao'
-                   else 'E-mail importante'),
-            body=f'{message.subject} — {message.sender}'[:300],
-            severity='importante',
-            front_id=account.front_id if account else None,
-            source_type='email', source_ref=message.id, action_page='E-mails')
-    for review in db.exec(select(EmersonEmailReview).where(
-            EmersonEmailReview.importance.in_(('acao', 'importante')))).all():
-        message = db.get(Email, review.email_id)
-        if not message:
-            continue
-        account = accounts.get(message.account_id)
-        add(key=f'emerson-email-review:{review.id}', kind='emerson',
-            title='Emerson destacou um e-mail',
-            body=f'{message.subject} — {review.explanation}'[:300],
-            severity='importante',
-            front_id=account.front_id if account else None,
-            source_type='email', source_ref=message.id, action_page='E-mails')
+    # E-mail importante não avisa: a triagem já gera a demanda (ou a
+    # decisão). Formulário idem. O sino é só para o acionável.
 
-    # Sites fora e formulários esperando.
+    # Sites fora.
     sites = {s.id: s for s in db.exec(select(Site)).all()}
     for incident in db.exec(select(SiteIncident).where(
             SiteIncident.closed_at == None)).all():  # noqa: E711
@@ -139,14 +115,8 @@ def generate_local(db: Session, instant=None, demo=False) -> int:
                 title=f'Falha em {site.name}', body=incident.detail,
                 severity='critica', front_id=site.front_id,
                 source_type='site', source_ref=site.id, action_page='Sites')
-    for entry in db.exec(select(FormEntry).where(
-            FormEntry.status == 'pendente')).all():
-        add(key=f'form:{entry.id}', kind='formulario',
-            title='Novo contato pelo site', body=entry.subject,
-            severity='importante', front_id=entry.front_id,
-            source_type='form', source_ref=entry.id, action_page='Sites')
-
     # Erros de sincronização conhecidos pelo backend.
+    accounts = {a.id: a for a in db.exec(select(EmailAccount)).all()}
     for account in accounts.values():
         if account.status == 'erro':
             add(key=f'sync-email:{account.id}:{account.status_detail[:80]}',
@@ -178,4 +148,89 @@ def generate_local(db: Session, instant=None, demo=False) -> int:
             severity='importante', front_id=event.front_id,
             source_type='event', source_ref=event.id,
             action_page='Visão geral')
+    # Retornos aguardados vencendo (orçamento enviado sem resposta).
+    for demand in db.exec(select(Demand).where(
+            Demand.stage == 'aguardando_retorno')).all():
+        when = demand.return_date or demand.due
+        if when and when <= instant.date() + timedelta(days=1):
+            add(key=f'retorno:{demand.id}:{when.isoformat()}',
+                kind='retorno', title='Retorno aguardado vencendo',
+                body=f'{demand.title} — retorno até {when.strftime("%d/%m/%Y")}',
+                severity='importante', front_id=demand.front_id,
+                source_type='demand', source_ref=demand.id,
+                action_page='Demandas', demand_id=demand.id)
+    db.flush()
+    for notice in db.exec(select(Notice).where(
+            Notice.dismissed_at == None)).all():  # noqa: E711
+        status = whatsapp_status_for(db, notice, instant)
+        if notice.whatsapp_status != status and notice.whatsapp_status != 'enviada':
+            notice.whatsapp_status = status
+            db.add(notice)
     return created
+
+
+# ---- Canal WhatsApp (conversa do Marcos com o Emerson) -----------------
+# Mesmo critério seco da central: só importante/crítica, por tipo ligado,
+# fora do horário de silêncio. Sem ponte/WhatsApp conectado, fica
+# registrado como aguardando_ponte — nenhum envio acontece aqui.
+WHATSAPP_TYPES = {
+    'retornos': ('retorno',),
+    'servicos_sites': ('site', 'sincronizacao'),
+    'redes_sociais': ('instagram',),
+    'compromissos': ('compromisso', 'lembrete'),
+    'decisoes': ('decisao', 'feedback', 'emerson'),
+}
+WHATSAPP_DEFAULT = {
+    'enabled': False,
+    'types': {key: True for key in WHATSAPP_TYPES},
+    'quiet_start': '22:00', 'quiet_end': '07:00',
+}
+
+
+def whatsapp_config(db: Session) -> dict:
+    try:
+        saved = json.loads(_setting(db, 'whatsapp_notify') or '{}')
+    except ValueError:
+        saved = {}
+    config = {**WHATSAPP_DEFAULT, **saved}
+    config['types'] = {**WHATSAPP_DEFAULT['types'],
+                       **(saved.get('types') or {})}
+    return config
+
+
+def save_whatsapp_config(db: Session, payload: dict) -> dict:
+    config = whatsapp_config(db)
+    if 'enabled' in payload:
+        config['enabled'] = bool(payload['enabled'])
+    for key in WHATSAPP_TYPES:
+        if key in (payload.get('types') or {}):
+            config['types'][key] = bool(payload['types'][key])
+    for key in ('quiet_start', 'quiet_end'):
+        value = str(payload.get(key) or '')
+        if len(value) == 5 and value[2] == ':':
+            config[key] = value
+    db.merge(Setting(key='whatsapp_notify',
+                     value=json.dumps(config, ensure_ascii=False)))
+    return config
+
+
+def _in_quiet(config: dict, instant) -> bool:
+    current = instant.strftime('%H:%M')
+    start, end = config['quiet_start'], config['quiet_end']
+    if start <= end:
+        return start <= current < end
+    return current >= start or current < end
+
+
+def whatsapp_status_for(db: Session, notice: Notice, instant=None) -> str:
+    config = whatsapp_config(db)
+    if not config['enabled'] or notice.severity == 'info':
+        return 'desligado'
+    kind_group = next((group for group, kinds in WHATSAPP_TYPES.items()
+                       if notice.kind in kinds), None)
+    if not kind_group or not config['types'].get(kind_group):
+        return 'desligado'
+    if _in_quiet(config, as_utc(instant or now())):
+        return 'silencio'
+    # Envio real depende da ponte/WhatsApp conectado (fora desta versão).
+    return 'aguardando_ponte'

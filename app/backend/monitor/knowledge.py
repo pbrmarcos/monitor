@@ -157,6 +157,11 @@ def context_for_emerson(db: Session, files_dir: Path | None,
     for front_id, name in PROJECTS.items():
         saved = profile(db, front_id)
         index = index_project(files_dir, front_id)
+        if front_id == 101:
+            # Pessoal/saúde: só metadados (nome do arquivo = tipo/data),
+            # nunca texto extraído do documento.
+            for item in index['files']:
+                item['summary'] = ''
         generated = generated_profile(index)
         text = saved or generated
         if text:

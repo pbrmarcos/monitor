@@ -2,15 +2,16 @@
 
 A conta do Google Agenda conectada em **Configurações › Google Agenda** é a sua **agenda de compromissos** e **fica como está** (por exemplo, pbrmarcos@gmail.com) — não precisa trocar de conta para os compromissos aparecerem. A partir da conexão:
 
-- **Leitura:** os compromissos da agenda principal dessa conta aparecem na agenda do Monitor (home e tela de agenda), com o selo **“Google Agenda”** e **somente leitura** aqui. Para alterar ou excluir um deles, abra no Google Agenda — o clique no compromisso mostra os detalhes e o link.
+- **Leitura:** os compromissos das agendas selecionadas dessa conta (principal e compartilhadas/próprias marcadas no Google Agenda) aparecem na agenda do Monitor (home e tela de agenda), com o selo **“Google Agenda”** e **somente leitura** aqui. Para alterar ou excluir um deles, abra no Google Agenda — o clique no compromisso mostra os detalhes e o link.
 - **Escrita:** as demandas com data (e os lembretes cujo envio você pedir) continuam indo para essa mesma conta, sem aparecer duplicadas na tela: o Monitor reconhece os eventos que ele mesmo criou e mostra só a demanda/lembrete local.
 - Sem conta conectada ou com falha de rede, a agenda local continua funcionando normalmente; o erro de leitura aparece na tela, sem apagar compromisso nenhum.
+- **Agenda zerada explica o motivo** (alpha.3): conta não conectada (botão direto para Configurações › Google Agenda), erro de leitura (o erro é mostrado) ou conta conectada sem compromissos na janela lida (conta, agendas lidas com contagem por agenda e período são mostrados — confira se exames/consultas estão nessa conta e numa agenda selecionada).
 
 ## O que é lido da agenda
 
-- Compromissos da **agenda principal** da conta conectada, numa janela que cobre a semana em tela e as próximas semanas (padrão: 7 dias atrás a 60 dias à frente), incluindo recorrentes expandidos e eventos de dia inteiro.
+- Compromissos das **agendas selecionadas** da conta conectada (principal + compartilhadas/próprias selecionadas; o mesmo convite em duas agendas aparece uma vez, com o selo da agenda de origem), numa janela que cobre o mês em tela, o mês anterior/seguinte e os próximos compromissos (padrão: 31 dias atrás a 90 dias à frente), incluindo recorrentes expandidos e eventos de dia inteiro.
 - Eventos cancelados não aparecem. Título, horário, local e descrição são exibidos; nada é gravado no banco local — a leitura fica em cache curto (2 minutos) só na memória.
-- Compromissos de outras agendas da conta (compartilhadas, feriados etc.) ainda não são lidos.
+- Agendas não selecionadas/ocultas no Google Agenda não são lidas. Conexões antigas, sem o escopo de leitura da lista de agendas, leem só a principal e a tela avisa para reconectar.
 
 ## O que vai para a agenda
 

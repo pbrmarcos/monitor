@@ -50,20 +50,19 @@ def test_notification_center_generates_dedupes_and_dismisses(tmp_path):
             db.commit()
         first = api.get('/notifications').json()
         kinds = {n['kind'] for n in first}
-        assert {'email', 'site', 'decisao', 'compromisso',
-                'sincronizacao'} <= kinds
+        # Poda forte: e-mail importante não entra no sino (vira demanda).
+        assert {'site', 'decisao', 'compromisso', 'sincronizacao'} <= kinds
+        assert 'email' not in kinds
         assert any(n['severity'] == 'critica' and n['action_page'] == 'Sites'
                    for n in first)
         assert api.get('/notifications/summary').json()['unread'] == len(first)
         # Gerar de novo não duplica.
         assert len(api.get('/notifications').json()) == len(first)
-        # Atualização disponível: uma vez por versão.
-        assert api.post('/notifications/update-available',
-                        json={'version': '0.14.0-alpha.3'}).json()['created']
+        # Atualização disponível não entra no sino (poda).
         assert not api.post('/notifications/update-available',
                             json={'version': '0.14.0-alpha.3'}).json()['created']
         # Dispensar some da lista e não renasce.
-        target = next(n for n in first if n['kind'] == 'email')
+        target = next(n for n in first if n['kind'] == 'decisao')
         assert api.post(f"/notifications/{target['id']}/dismiss").status_code == 204
         remaining = api.get('/notifications').json()
         assert all(n['id'] != target['id'] for n in remaining)

@@ -2,7 +2,7 @@
 
 Central de operação pessoal com IA local para reunir demandas, e-mails, acompanhamento comercial, sites, redes sociais e arquivos.
 
-**Estado: versão `0.14.0-alpha.2`.** Demandas, kanban, e-mails IMAP, triagem local, sugestões, pasta de arquivos, backups, exportação, agenda e central de avisos. Inclui checagens dos sites e fila de formulários com relay para VPS. O assistente conversa com o modelo local sobre os seus dados e os compromissos da conta Google conectada aparecem na agenda (somente leitura, com selo) e as demandas com data vão para ela, sem duplicar ([Google Agenda](docs/AGENDA-GOOGLE.md)). O chat oferece [visualizador de imagens, métricas, registros e skills](docs/ASSISTENTE-DIAGNOSTICOS.md). A [ponte Emerson](docs/EMERSON.md) traz o Emerson como concierge na tela inicial: briefing e prioridades explicadas a cada 2 horas, cards de decisão que viram demandas, compromissos, tarefas e rascunhos de e-mail, conversa assíncrona por texto/áudio com fila local (nunca bloqueia sem a ponte) e feedback pós-consulta/reunião, via relay; a IA local continua na triagem de e-mails. A agenda é o centro da tela inicial: dia completo em destaque, semana resumida em faixa compacta (clicar num dia o torna o destaque) e grade editável na tela de agenda (criar, arrastar, redimensionar, frentes pessoais, convite por e-mail). Perfis do [Instagram](docs/REDES-SOCIAIS.md) aparecem em cartões com os números da semana; perfil, frentes e cores são personalizáveis e o aplicativo [se atualiza](docs/ATUALIZACOES.md) por um botão. A [central de notificações](docs/NOTIFICACOES-E-BASE.md) separa o importante (sino com tipos, severidade e sem repetir), a home mostra os projetos conectados no mesmo padrão (e-mail, site, agenda, base) e a tela Arquivos tem a base de conhecimento por projeto com perfil para o Emerson. WhatsApp ainda não foi entregue. Consulte a [validação](docs/VALIDATION.md).
+**Estado: versão `0.14.0-alpha.3`.** Dashboard de controle seco: visão geral em quatro blocos (status dos projetos, Emerson com prioridades e decisões, agenda com mês compacto + próximos, demandas automáticas com feedback). A agenda tem visões Mês/Semana/Dia/Lista, os compromissos da conta Google conectada aparecem nela (somente leitura, com selo, sem duplicar) e, quando está zerada, a tela explica o motivo — conta não conectada, erro de leitura ou janela vazia ([Google Agenda](docs/AGENDA-GOOGLE.md)). A [triagem automática](docs/TRIAGEM.md) filtra os e-mails sozinha: sem ação sai como lido (IMAP reversível, desligável), quem pede ação vira demanda automática, incerto vira card de decisão, e o feedback em cada demanda vira regra aprendida. A [ponte Emerson](docs/EMERSON.md) traz briefing e prioridades explicadas a cada 2 horas, cards de decisão, conversa assíncrona por texto/áudio com fila local e feedback pós-consulta/reunião, via relay; a IA local continua na triagem. Notificações simples agrupadas por dia ([central](docs/NOTIFICACOES-E-BASE.md)), projetos conectados padronizados em Configurações, base de conhecimento por projeto em Arquivos, sites/formulários com relay, Instagram, personalização e [atualização](docs/ATUALIZACOES.md) por um botão. WhatsApp e CRM de leads ainda não foram entregues — a origem padronizada das demandas já prepara o caminho. Consulte a [validação](docs/VALIDATION.md).
 
 ## Objetivo
 
@@ -13,9 +13,9 @@ Central de operação pessoal com IA local para reunir demandas, e-mails, acompa
 - Acompanhar disponibilidade dos sites e funcionamento dos formulários.
 - Coletar métricas e comentários do Instagram com o Chrome oculto e criar demandas de pedidos comerciais.
 - Catalogar arquivos locais e pastas sincronizadas do OneDrive.
-- Conversar com um assistente local que consulta registros e executa pedidos diretos de lembretes e demandas.
+- Conversar com o Emerson, o agente pessoal, pela ponte; o modelo local (Qwen) fica só na triagem invisível de e-mails.
 
-O assistente também lê arquivos anexados (texto, PDF, Word, Excel e imagens), sugere as próximas mensagens a partir de um print de conversa e aceita ditado por microfone com transcrição local ([anexos e voz](docs/ANEXOS-E-VOZ.md)). O Monitor aprende como você escreve a partir dos e-mails enviados e sugere duas respostas, com melhoria de trechos ([respostas](docs/RESPOSTAS.md)). Pedidos diretos no assistente criam e alteram lembretes e demandas com resultado registrado. A triagem de e-mails continua gerando sugestões para revisão. E-mails não são enviados, apagados ou movidos.
+O Monitor sugere duas respostas de e-mail a partir do seu jeito de escrever, com melhoria de trechos ([respostas](docs/RESPOSTAS.md)), e aceita ditado por microfone com transcrição local ao perguntar ao Emerson ([anexos e voz](docs/ANEXOS-E-VOZ.md)). A triagem automática marca como lido o e-mail sem ação e cria demanda do que exige ação, aprendendo com o seu feedback. E-mails não são apagados nem movidos.
 
 ## Referências
 
@@ -83,11 +83,9 @@ A seção **Lembretes** permite criar agendamentos gerais ou vinculados a demand
 
 O aplicativo precisa estar aberto ou na bandeja. Com o computador desligado não há avisos; agendamentos atrasados são recuperados ao abrir novamente. A criação automática a partir de prazos explícitos nos e-mails começa desativada. Veja [como funciona a agenda](docs/AGENDA.md).
 
-## Conversas com a IA
+## Emerson e triagem local
 
-Na **Visão geral**, o assistente de trabalho usa os registros do Monitor para ajudar a priorizar demandas e prazos, citando as fontes. A tela **Assistente** organiza conversas gerais e de trabalho em uma lista: elas ficam salvas no computador e podem ser reabertas ou excluídas com confirmação. A conversa geral não coleta automaticamente os registros comerciais.
-
-Pedidos explícitos de preferências de resposta podem virar memórias visíveis e apagáveis. Elas orientam o assistente, sem alterar automações operacionais do Monitor ou treinar os pesos do modelo. Veja [conversas e aprendizado](docs/ASSISTENTE.md). A IA continua local pelo Ollama, sem navegação na internet.
+Na interface fica só o **Emerson**: prioridades, decisões e perguntas (texto ou áudio) na visão geral e na tela própria. Não há tela de assistente local. O modelo local (Qwen via Ollama) trabalha apenas nos bastidores, triando e-mails; a configuração dele fica em Configurações › Triagem local (bastidores).
 
 ## Ícones das empresas
 

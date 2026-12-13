@@ -4,7 +4,6 @@ import userEvent from "@testing-library/user-event";
 import { afterEach, describe, it, expect, vi } from "vitest";
 import App from "./App";
 import { DemandModal } from "./DemandModal";
-import { AssistantPage, useAssistant } from "./pages/Assistant";
 import * as client from "./api";
 import type { Monitor } from "./store";
 import { Updates } from "./pages/Personalization";
@@ -25,75 +24,6 @@ HTMLDialogElement.prototype.close = function () {
   this.open = false;
 };
 describe("Monitor interface", () => {
-  it("shows a recorded assistant action and opens the reminders screen", async () => {
-    const calls = vi
-      .spyOn(client, "api")
-      .mockImplementation(async (path, method) =>
-        path === "/assistant/conversations" && method === "POST"
-          ? ({
-              id: 1,
-              mode: "general",
-              title: "",
-              updated_at: new Date().toISOString(),
-            } as never)
-          : ([] as never),
-      );
-    const stream = vi
-      .spyOn(client, "conversationStream")
-      .mockImplementation(async (id, content, on) => {
-        on.delta("Criado [L5]: Consulta. Data: 08/12/2026 às 14:30.");
-        on.action?.({
-          kind: "reminder",
-          id: 5,
-          operation: "created",
-          text: "Consulta",
-        });
-        on.done({
-          id,
-          mode: "general",
-          title: content,
-          updated_at: new Date().toISOString(),
-        });
-      });
-    const m = {
-      connected: true,
-      front: 4,
-      settings: { model: "local" },
-      ollama: { available: false, models: [] },
-      demands: [],
-      refreshDemands: vi.fn(async () => {}),
-      setPage: vi.fn(),
-      setNotice: vi.fn(),
-      setDetail: vi.fn(),
-      fail: vi.fn(),
-    } as unknown as Monitor;
-    function Page() {
-      return <AssistantPage a={useAssistant(m)} />;
-    }
-    try {
-      const user = userEvent.setup();
-      render(<Page />);
-      await user.type(
-        screen.getByLabelText("Mensagem para o assistente"),
-        "Crie um lembrete Consulta amanhã às 9h",
-      );
-      await user.click(screen.getByRole("button", { name: "Enviar mensagem" }));
-      expect(
-        await screen.findByText("Resultado registrado"),
-      ).toBeInTheDocument();
-      expect(m.refreshDemands).toHaveBeenCalled();
-      expect(stream).toHaveBeenCalledWith(
-        1,
-        "Crie um lembrete Consulta amanhã às 9h",
-        expect.objectContaining({ front_id: 4 }),
-      );
-      await user.click(screen.getByRole("button", { name: "Abrir lembretes" }));
-      expect(m.setPage).toHaveBeenCalledWith("Lembretes");
-    } finally {
-      stream.mockRestore();
-      calls.mockRestore();
-    }
-  });
   it("shows the installed desktop version and checks updates only on request", async () => {
     const desktop = vi.mocked(core.isTauri).mockReturnValue(true);
     const version = vi.mocked(app.getVersion).mockResolvedValue("1.2.3-test");
@@ -131,122 +61,6 @@ describe("Monitor interface", () => {
       desktop.mockReturnValue(false);
       version.mockReset();
       check.mockReset();
-    }
-  });
-  it("saves separate conversations, learns a rule and deletes a conversation", async () => {
-    let next = 1;
-    const calls = vi
-      .spyOn(client, "api")
-      .mockImplementation(
-        async (path: string, method = "GET", body?: unknown) => {
-          if (path === "/assistant/conversations" && method === "POST")
-            return {
-              id: next++,
-              mode: (body as { mode: string }).mode,
-              title: "",
-              updated_at: new Date().toISOString(),
-            } as never;
-          if (method === "GET") return [] as never;
-          return undefined as never;
-        },
-      );
-    const stream = vi
-      .spyOn(client, "conversationStream")
-      .mockImplementation(async (id, content, on) => {
-        on.delta("Resposta local.");
-        if (content.includes("sempre"))
-          on.rule({
-            id: 9,
-            text: "Responder em tópicos",
-            source: "assistente",
-          });
-        on.done({
-          id,
-          mode: id === 1 ? "general" : "work",
-          title: content,
-          updated_at: new Date().toISOString(),
-        });
-      });
-    const m = {
-      connected: true,
-      settings: { model: "local" },
-      ollama: { available: true, models: ["local"] },
-      demands: [],
-      setPage: vi.fn(),
-      setNotice: vi.fn(),
-      setDetail: vi.fn(),
-      fail: vi.fn(),
-    } as unknown as Monitor;
-    function Page() {
-      return <AssistantPage a={useAssistant(m)} />;
-    }
-    try {
-      const user = userEvent.setup();
-      render(<Page />);
-      const field = () => screen.getByLabelText("Mensagem para o assistente");
-      const send = () =>
-        user.click(screen.getByRole("button", { name: "Enviar mensagem" }));
-      await user.type(field(), "Explique as estrelas");
-      await send();
-      expect(stream).toHaveBeenNthCalledWith(
-        1,
-        1,
-        "Explique as estrelas",
-        expect.anything(),
-      );
-      const saved = await screen.findByRole("button", {
-        name: /Explique as estrelas.*Geral/,
-      });
-      expect(screen.getByText("Resposta local.")).toBeInTheDocument();
-
-      await user.click(
-        screen.getByRole("button", { name: "Sobre meu trabalho" }),
-      );
-      expect(screen.queryByText("Resposta local.")).not.toBeInTheDocument();
-      await user.type(field(), "Responda sempre em tópicos");
-      await send();
-      expect(stream).toHaveBeenNthCalledWith(
-        2,
-        2,
-        "Responda sempre em tópicos",
-        expect.anything(),
-      );
-      expect(await screen.findByText("Regra aprendida.")).toBeInTheDocument();
-      expect(
-        screen.getByRole("button", {
-          name: "Apagar regra: Responder em tópicos",
-        }),
-      ).toBeInTheDocument();
-
-      await user.click(saved);
-      expect(
-        screen.getByRole("heading", { name: "Conversa geral" }),
-      ).toBeInTheDocument();
-      expect(screen.queryByText("Regra aprendida.")).not.toBeInTheDocument();
-      await user.click(
-        screen.getByRole("button", {
-          name: "Excluir conversa: Explique as estrelas",
-        }),
-      );
-      await user.click(screen.getByRole("button", { name: "Excluir" }));
-      expect(calls).toHaveBeenCalledWith(
-        "/assistant/conversations/1",
-        "DELETE",
-      );
-      expect(
-        screen.queryByRole("button", { name: /Explique as estrelas.*Geral/ }),
-      ).not.toBeInTheDocument();
-      expect(
-        screen.getByRole("heading", { name: "Sobre o que vamos conversar?" }),
-      ).toBeInTheDocument();
-      expect(
-        screen.getByRole("button", {
-          name: /Responda sempre em tópicos.*Trabalho/,
-        }),
-      ).toBeInTheDocument();
-    } finally {
-      stream.mockRestore();
-      calls.mockRestore();
     }
   });
   it("suggests two replies, lets the user pick one and improves a selected passage", async () => {
@@ -327,20 +141,22 @@ describe("Monitor interface", () => {
     const user = userEvent.setup();
     render(<App />);
     await user.click(await screen.findByText("Explorar demonstração"));
+    expect(screen.queryByRole("button", { name: "Assistente" })).not.toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: "Nextlink" }));
-    // Aparece na central de prioridades e no calendário semanal.
+    // Aparece nas demandas automáticas da visão geral seca.
     expect(screen.getAllByText("Revisar briefing do projeto").length).toBeGreaterThan(0);
     expect(
       screen.queryByText("Preparar proposta para Ana"),
     ).not.toBeInTheDocument();
     for (const name of [
       "Demandas",
+      "Leads",
       "Lembretes",
       "E-mails",
       "Sites",
       "Redes sociais",
       "Arquivos",
-      "Assistente",
+      "Emerson",
       "Configurações",
     ]) {
       const buttons = screen.getAllByRole("button");

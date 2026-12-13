@@ -110,7 +110,7 @@ def test_agenda_event_crud_and_unified_refs(tmp_path):
         assert next(e for e in listing['events'] if e['ref'] == reminder_ref)['demand_id'] == demand_id
         assert listing['settings']['personal_fronts'][0] == {
             'id': 101, 'name': 'Família', 'color': '#0d213a'}
-        assert listing['settings']['view'] == 'semana'
+        assert listing['settings']['view'] == 'mes'
 
         # Editar na origem certa: evento, lembrete e demanda.
         edited = api.put(f"/agenda/events/{event['ref']}",
@@ -246,7 +246,7 @@ def test_accept_each_suggestion_kind_idempotent(tmp_path):
 
         with Session(app.state.engine) as db:
             assert len(db.exec(select(AgendaEvent)).all()) == 1
-            assert len(db.exec(select(Demand)).all()) == 1
+            assert len([d for d in db.exec(select(Demand)).all() if d.origin_kind != 'agenda']) == 1
             # lembrete do compromisso + tarefa; e-mail não cria nada nem envia
             assert len(db.exec(select(Reminder)).all()) == 2
 
@@ -303,7 +303,7 @@ def test_answer_actions_apply_idempotent(tmp_path):
         with Session(app.state.engine) as db:
             events = db.exec(select(AgendaEvent)).all()
             assert {e.title for e in events} == {'Reunião remarcada', 'Consulta'}
-            assert len(db.exec(select(Demand)).all()) == 1
+            assert len([d for d in db.exec(select(Demand)).all() if d.origin_kind != 'agenda']) == 1
             assert len(db.exec(select(Reminder)).all()) == 1
         panel_q = api.get('/emerson').json()['questions'][0]
         assert all(a['applied'] for a in panel_q['answer_actions'])

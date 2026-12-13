@@ -1,4 +1,10 @@
-"""Coleta IMAP somente leitura: EXAMINE e BODY.PEEK, sem marcar, mover ou apagar mensagens."""
+"""Coleta IMAP e marcação de lido da triagem.
+
+A coleta é somente leitura (EXAMINE e BODY.PEEK). A única escrita no
+servidor é a flag \\Seen dos e-mails que a triagem automática decidiu
+que não pedem ação — nunca mover, nunca apagar — e só quando a opção
+está ligada em Configurações (padrão ligado, pedido do usuário).
+"""
 import email
 import email.policy
 import hashlib
@@ -241,3 +247,32 @@ def _collect(connection, folder: str, known: dict) -> tuple[list[dict], dict]:
     if {item['uid'] for item in messages} != set(uids):
         raise MailError('A coleta veio incompleta. O Monitor tentará novamente sem avançar o marcador.')
     return messages, {'uidvalidity': validity, 'uid': max(uids, default=last), 'folder': folder}
+
+
+def set_seen(host: str, port: int, username: str, password: str,
+             uids: list[int], seen: bool = True, connector=connect) -> int:
+    """Marca (ou desmarca) \\Seen nos UIDs da caixa de entrada.
+
+    É a única escrita da triagem no servidor: flag de lido, reversível,
+    sem mover nem apagar mensagem alguma. Devolve quantos UIDs foram
+    enviados ao servidor.
+    """
+    wanted = sorted({int(uid) for uid in uids if int(uid) > 0})
+    if not wanted:
+        return 0
+    connection = _open(host, port, username, password, connector)
+    try:
+        status, _ = connection.select(FOLDER, readonly=False)
+        if status != 'OK':
+            raise MailError('Não foi possível abrir a caixa de entrada para marcar como lido.')
+        verb = '+FLAGS' if seen else '-FLAGS'
+        for start in range(0, len(wanted), 100):
+            chunk = ','.join(str(uid) for uid in wanted[start:start + 100])
+            status, _ = connection.uid('STORE', chunk, verb, r'(\Seen)')
+            if status != 'OK':
+                raise MailError('O servidor recusou marcar como lido.')
+        return len(wanted)
+    except (imaplib.IMAP4.error, OSError, socket.timeout):
+        raise MailError('A conexão com o servidor de e-mail falhou ao marcar como lido.') from None
+    finally:
+        _close(connection)

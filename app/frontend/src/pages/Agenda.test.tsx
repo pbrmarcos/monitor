@@ -2,7 +2,7 @@ import { cleanup, fireEvent, render, screen, within } from "@testing-library/rea
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { Monitor } from "../store";
-import { Agenda, buildInvite, eventsOnDay, snap15, weekSummary } from "./Agenda";
+import { Agenda, AgendaDiagnosis, buildInvite, eventsOnDay, monthGrid, snap15, weekSummary } from "./Agenda";
 import { demoAgendaEvents } from "../demo";
 
 afterEach(() => {
@@ -33,8 +33,9 @@ describe("Agenda editável (demonstração)", () => {
     expect(snap15(67)).toBe(60);
   });
 
-  it("grade semanal mostra eventos de frentes variadas e o dia todo", () => {
+  it("grade semanal mostra eventos de frentes variadas e o dia todo", async () => {
     render(<Agenda m={monitor()} />);
+    await userEvent.click(screen.getByRole("button", { name: "Semana" }));
     expect(screen.getByText("Sua agenda")).toBeTruthy();
     expect(
       screen.getByText("Ligação com cliente sobre a proposta"),
@@ -52,6 +53,7 @@ describe("Agenda editável (demonstração)", () => {
 
   it("cria compromisso pelo botão Novo e ele aparece na grade", async () => {
     render(<Agenda m={monitor()} />);
+    await userEvent.click(screen.getByRole("button", { name: "Semana" }));
     await userEvent.click(
       screen.getByRole("button", { name: /Novo compromisso/ }),
     );
@@ -67,6 +69,7 @@ describe("Agenda editável (demonstração)", () => {
 
   it("clicar em horário vazio abre o modal de criação", async () => {
     render(<Agenda m={monitor()} />);
+    await userEvent.click(screen.getByRole("button", { name: "Semana" }));
     const columns = screen.getAllByRole("button", {
       name: /Criar compromisso em/,
     });
@@ -78,6 +81,7 @@ describe("Agenda editável (demonstração)", () => {
 
   it("clicar no evento edita; convite por e-mail abre mailto e copia", async () => {
     render(<Agenda m={monitor()} />);
+    await userEvent.click(screen.getByRole("button", { name: "Semana" }));
     await userEvent.click(
       screen.getByText("Ligação com cliente sobre a proposta"),
     );
@@ -102,6 +106,7 @@ describe("Agenda editável (demonstração)", () => {
 
   it("ajustes: desligar fim de semana e renomear frente pessoal", async () => {
     render(<Agenda m={monitor()} />);
+    await userEvent.click(screen.getByRole("button", { name: "Semana" }));
     await userEvent.click(screen.getByRole("button", { name: /Ajustes/ }));
     const weekend = screen.getByLabelText("Mostrar fim de semana");
     expect(weekend).toBeChecked();
@@ -147,43 +152,83 @@ describe("Agenda editável (demonstração)", () => {
   });
 });
 
-describe("Home: dia completo + semana resumida (0.14.0-alpha.2)", () => {
-  it("faixa da semana tem 7 dias com contagem e o dia de hoje vem completo", () => {
+describe("Home seca: mês compacto + próximos (0.14.0-alpha.3)", () => {
+  it("mês compacto e hoje/próximos com selo do Google e exame", () => {
     render(<Agenda m={monitor()} variant="home" />);
-    const strip = screen.getByRole("group", { name: "Semana resumida" });
-    expect(within(strip).getAllByRole("button")).toHaveLength(7);
-    // Dia completo de hoje: vários compromissos, não só o próximo.
-    expect(screen.getByLabelText(/Dia completo:/)).toBeTruthy();
-    expect(
-      screen.getAllByText("Começar o dia: prioridades e caixa de entrada")[0],
-    ).toBeTruthy();
-    expect(screen.getAllByText("Almoço e pausa")[0]).toBeTruthy();
-    expect(screen.getAllByText("Revisar compromissos de amanhã")[0]).toBeTruthy();
-    // Selo do Google no compromisso lido da conta.
+    expect(screen.getByRole("grid", { name: "Calendário do mês" })).toBeTruthy();
+    expect(screen.getByLabelText("Hoje e próximos compromissos")).toBeTruthy();
     expect(screen.getAllByText("Consulta marcada no Google")[0]).toBeTruthy();
     expect(screen.getAllByText("Google Agenda").length).toBeGreaterThan(0);
-    expect(screen.getByText(/somente leitura no/)).toBeTruthy();
   });
 
-  it("clicar num dia da faixa torna esse dia o destaque", async () => {
-    render(<Agenda m={monitor()} variant="home" />);
-    const strip = screen.getByRole("group", { name: "Semana resumida" });
-    const target = within(strip)
+  it("visão mensal completa: clicar no dia mostra os compromissos dele", async () => {
+    render(<Agenda m={monitor()} />);
+    expect(screen.getByRole("button", { name: "Mês" })).toHaveAttribute(
+      "aria-pressed",
+      "true",
+    );
+    const grid = screen.getByRole("grid", { name: "Calendário do mês" });
+    expect(within(grid).getAllByRole("button")).toHaveLength(42);
+    const withExam = within(grid)
       .getAllByRole("button")
-      .find((button) => button.getAttribute("aria-pressed") !== "true")!;
-    await userEvent.click(target);
-    expect(target).toHaveAttribute("aria-pressed", "true");
-    const timeline = screen.getByLabelText(/Dia completo:/);
+      .find((b) => /compromissos/.test(b.getAttribute("aria-label") ?? ""));
+    expect(withExam).toBeTruthy();
+    await userEvent.click(withExam!);
+    expect(withExam).toHaveAttribute("aria-pressed", "true");
+  });
+
+  it("diagnóstico explica o zero: não conectado, erro e janela vazia", () => {
+    const noop = () => {};
+    const { rerender } = render(
+      <AgendaDiagnosis
+        google={{ connected: false, email: "", error: "", read_only: true, count: 0, diagnosis: "nao_conectado" }}
+        eventCount={0}
+        onConnect={noop}
+        onRetry={noop}
+      />,
+    );
+    expect(screen.getByText(/conta não está conectada/)).toBeTruthy();
     expect(
-      within(timeline).queryByText(
-        "Começar o dia: prioridades e caixa de entrada",
-      ),
-    ).toBeNull();
+      screen.getByRole("button", { name: /Conectar em Configurações/ }),
+    ).toBeTruthy();
+    rerender(
+      <AgendaDiagnosis
+        google={{ connected: true, email: "pbrmarcos@gmail.com", error: "Sem conexão.", read_only: true, count: 0, diagnosis: "erro" }}
+        eventCount={0}
+        onConnect={noop}
+        onRetry={noop}
+      />,
+    );
+    expect(screen.getByText(/Não consegui ler o Google Agenda/)).toBeTruthy();
+    rerender(
+      <AgendaDiagnosis
+        google={{
+          connected: true, email: "pbrmarcos@gmail.com", error: "",
+          read_only: true, count: 0, diagnosis: "vazio",
+          window_start: "2026-12-01T00:00:00Z",
+          window_end: "2027-03-01T00:00:00Z",
+          calendars: [
+            { name: "Agenda principal", primary: true, count: 0 },
+            { name: "Família", primary: false, count: 0 },
+          ],
+        }}
+        eventCount={0}
+        onConnect={noop}
+        onRetry={noop}
+      />,
+    );
+    expect(screen.getByText(/nenhum compromisso na agenda principal/)).toBeTruthy();
+    expect(screen.getByText(/Família \(0\)/)).toBeTruthy();
+    expect(screen.getByText(/outra conta/)).toBeTruthy();
   });
 
   it("compromisso do Google abre somente leitura, sem salvar/excluir", async () => {
     render(<Agenda m={monitor()} variant="home" />);
-    await userEvent.click(within(screen.getByLabelText(/Dia completo:/)).getByText("Consulta marcada no Google"));
+    await userEvent.click(
+      within(screen.getByLabelText("Hoje e próximos compromissos")).getByText(
+        "Consulta marcada no Google",
+      ),
+    );
     expect(
       await screen.findByText("Compromisso do Google Agenda"),
     ).toBeTruthy();
@@ -193,7 +238,7 @@ describe("Home: dia completo + semana resumida (0.14.0-alpha.2)", () => {
     expect(screen.queryByLabelText("Título")).toBeNull();
   });
 
-  it("eventsOnDay e weekSummary contam o dia e a semana", () => {
+  it("eventsOnDay, weekSummary e monthGrid contam certo", () => {
     const events = demoAgendaEvents();
     const today = new Date();
     const rows = eventsOnDay(events, today);
@@ -204,6 +249,8 @@ describe("Home: dia completo + semana resumida (0.14.0-alpha.2)", () => {
     const summary = weekSummary(events, monday);
     expect(summary).toHaveLength(7);
     expect(summary.reduce((sum, d) => sum + d.count, 0)).toBeGreaterThan(10);
-    for (const day of summary) expect(day.titles.length).toBeLessThanOrEqual(2);
+    const grid = monthGrid(today);
+    expect(grid).toHaveLength(42);
+    expect(grid[0].getDay()).toBe(1); // começa na segunda
   });
 });

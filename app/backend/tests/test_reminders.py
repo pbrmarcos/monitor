@@ -23,7 +23,7 @@ def test_reminder_restart_delivery_ack_and_privacy(tmp_path):
         reminders.generate(app.state.engine, THURSDAY)
         reminders.generate(app.state.engine, THURSDAY)
         feed = api.get('/notifications/desktop').json()
-        assert len(feed) == 2  # reminder and digest once only
+        assert len(feed) == 1  # só o lembrete; resumo não entra no sino
         assert all('confidencial' not in n['body'] for n in feed)
         for notice in feed:
             assert api.post(f"/notifications/{notice['id']}/delivered").status_code == 204
@@ -31,7 +31,7 @@ def test_reminder_restart_delivery_ack_and_privacy(tmp_path):
     app, client = make(tmp_path)
     with client as api:
         reminders.generate(app.state.engine, THURSDAY)
-        assert len(api.get('/notifications').json()) == 2
+        assert len(api.get('/notifications').json()) == 1
         assert api.get('/reminders').json()[0]['status'] == 'disparado'
         assert api.post(f"/reminders/{item['id']}/complete").json()['status'] == 'concluido'
         assert all(n['read'] for n in api.get('/notifications').json() if n['kind'] == 'lembrete')
@@ -64,16 +64,16 @@ def test_daily_digest_weekdays_timezone_and_late_start(tmp_path):
         assert api.get('/notifications').json() == []
         reminders.generate(app.state.engine, THURSDAY + timedelta(hours=4))
         reminders.generate(app.state.engine, THURSDAY + timedelta(hours=5))
-        assert len(api.get('/notifications').json()) == 1
+        assert len(api.get('/notifications').json()) == 0  # resumo fora do sino
         reminders.generate(app.state.engine, THURSDAY + timedelta(days=2))
-        assert len(api.get('/notifications').json()) == 1  # Saturday
+        assert len(api.get('/notifications').json()) == 0  # Saturday
         settings=api.get('/agenda/settings').json()
         api.put('/agenda/settings', json={**settings,'timezone':'UTC','summary_time':'10:31'})
         friday=THURSDAY+timedelta(days=1)
         reminders.generate(app.state.engine, friday)
-        assert len(api.get('/notifications').json()) == 1
+        assert len(api.get('/notifications').json()) == 0
         reminders.generate(app.state.engine, friday+timedelta(minutes=1))
-        assert len(api.get('/notifications').json()) == 2
+        assert len(api.get('/notifications').json()) == 0
         assert api.put('/agenda/settings', json={**settings,'timezone':'Invalid/Zone'}).status_code == 422
 
 
@@ -88,13 +88,13 @@ def test_validation_completed_demands_and_notifications_disabled(tmp_path):
         identifier=api.post('/reminders', json={'text':'Somente no app','when':THURSDAY.isoformat()}).json()['id']
         reminders.generate(app.state.engine, THURSDAY)
         assert api.get('/notifications/desktop').json() == []
-        assert len(api.get('/notifications').json()) == 2
+        assert len(api.get('/notifications').json()) == 1
         api.post(f'/reminders/{identifier}/cancel')
         assert api.get('/reminders').json()[0]['status']=='cancelado'
         demand=api.post('/demands',json={'title':'Concluída','front_id':1,'stage':'ganho'}).json()
         api.post('/reminders',json={'text':'Não avisar','when':THURSDAY.isoformat(),'demand_id':demand['id']})
         reminders.generate(app.state.engine, THURSDAY)
-        assert len(api.get('/notifications').json()) == 2
+        assert len(api.get('/notifications').json()) == 1
 
 
 def test_auto_email_reminders_opt_in_evidence_and_cancel_persistence(tmp_path):

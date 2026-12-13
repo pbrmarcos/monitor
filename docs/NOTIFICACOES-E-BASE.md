@@ -16,6 +16,9 @@ separado por tipo e severidade, com contador de não lidas:
   conhecido pelo backend.
 - **Atualização:** nova versão encontrada na verificação de atualizações.
 
+A lista é simples (alpha.3): agrupada por dia (Hoje, Ontem, data), ponto
+de severidade, título e uma linha — sem cards pesados.
+
 Severidades: **crítica** (site fora, erro de sync), **importante** (decisão,
 e-mail de ação, compromisso próximo, feedback) e **informação** (briefing,
 resumo, atualização). Cada evento real tem uma chave única: gerar de novo
@@ -26,8 +29,9 @@ as preferências da tela Lembretes.
 
 ## Projetos conectados (sincronização padronizada)
 
-A home mostra Rocha Comercial, Nextlink, Carteira Pronta, WebQ e Pessoal
-no mesmo padrão: e-mail, site, Instagram (quando houver), Google Agenda e
+A visão geral mostra só um chip de status por projeto (alpha.3); o
+detalhe padronizado de Rocha Comercial, Nextlink, Carteira Pronta, WebQ
+e Pessoal fica em Configurações, no mesmo padrão: e-mail, site, Instagram (quando houver), Google Agenda e
 relay (no Pessoal) e base de conhecimento — sempre com status, última
 sincronização/verificação e erro quando o backend sabe. Onde não há dado,
 o status é **"sem verificação ainda"**, nunca um "ok" inventado. Os botões

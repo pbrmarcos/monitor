@@ -14,8 +14,11 @@ let fronts = defaultFronts;
 export const setFrontNames = (names: string[]) => {
   fronts = names.length === 4 ? names : defaultFronts;
 };
+const personalFronts: Record<number, string> = {
+  101: "Família", 102: "Saúde", 103: "Finanças", 104: "Casa",
+};
 export const frontLabel = (front: number) =>
-  fronts[front - 1] ?? `Frente ${front}`;
+  personalFronts[front] ?? fronts[front - 1] ?? `Frente ${front}`;
 
 const initials = (name: string) =>
   name

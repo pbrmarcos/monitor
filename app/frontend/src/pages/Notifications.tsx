@@ -20,13 +20,35 @@ export const notificationKindLabel: Record<string, string> = {
   instagram: "Instagram",
 };
 
-const when = (iso: string) =>
-  new Date(iso).toLocaleString("pt-BR", {
-    day: "2-digit",
-    month: "2-digit",
+const timeOnly = (iso: string) =>
+  new Date(iso).toLocaleTimeString("pt-BR", {
     hour: "2-digit",
     minute: "2-digit",
   });
+
+/** Lista limpa agrupada por dia: Hoje, Ontem, depois a data. */
+export function groupByDay(items: MonitorNotification[]) {
+  const today = new Date();
+  const yesterday = new Date(today.getTime() - 86400000);
+  const label = (date: Date) =>
+    date.toDateString() === today.toDateString()
+      ? "Hoje"
+      : date.toDateString() === yesterday.toDateString()
+        ? "Ontem"
+        : date.toLocaleDateString("pt-BR", {
+            weekday: "long",
+            day: "numeric",
+            month: "long",
+          });
+  const groups: { label: string; items: MonitorNotification[] }[] = [];
+  for (const item of items) {
+    const name = label(new Date(item.created_at));
+    const group = groups.find((g) => g.label === name);
+    if (group) group.items.push(item);
+    else groups.push({ label: name, items: [item] });
+  }
+  return groups;
+}
 
 export function useNotifications(m: Monitor) {
   const [items, setItems] = useState<MonitorNotification[]>(
@@ -168,51 +190,57 @@ export function NotificationBell({
             )}
           </header>
           {center.items.length ? (
-            <div className="notification-list">
-              {center.items.slice(0, 30).map((n) => (
-                <article
-                  key={n.id}
-                  className={`notification-item${n.read ? " read" : ""} severity-${n.severity}`}
-                >
-                  <button
-                    className="notification-open"
-                    onClick={() => openOrigin(n)}
-                  >
-                    <span className="notification-meta">
-                      {notificationKindLabel[n.kind] ?? n.kind} · {when(n.created_at)}
-                      {!n.read && " · Nova"}
-                    </span>
-                    <strong>{n.title}</strong>
-                    {n.body && <small>{n.body}</small>}
-                  </button>
-                  <span className="notification-actions">
-                    {!n.read && (
-                      <button
-                        className="ghost sm"
-                        aria-label={`Marcar como lida: ${n.title}`}
-                        onClick={() => void center.markRead(n.id)}
-                      >
-                        <Check size={15} aria-hidden />
-                      </button>
-                    )}
-                    <button
-                      className="ghost sm"
-                      aria-label={`Dispensar: ${n.title}`}
-                      onClick={() => void center.dismiss(n.id)}
+            <div className="notification-list simple">
+              {groupByDay(center.items.slice(0, 30)).map((group) => (
+                <section key={group.label} aria-label={group.label}>
+                  <h4 className="notification-day">{group.label}</h4>
+                  {group.items.map((n) => (
+                    <article
+                      key={n.id}
+                      className={`notification-item simple${n.read ? " read" : ""}`}
                     >
-                      <X size={15} aria-hidden />
-                    </button>
-                  </span>
-                </article>
+                      <span
+                        className={`notification-dot severity-${n.severity}`}
+                        aria-hidden
+                      />
+                      <button
+                        className="notification-open"
+                        onClick={() => openOrigin(n)}
+                      >
+                        <strong className="truncate">{n.title}</strong>
+                        <small className="truncate">
+                          {notificationKindLabel[n.kind] ?? n.kind} ·{" "}
+                          {timeOnly(n.created_at)}
+                          {n.body ? ` · ${n.body}` : ""}
+                        </small>
+                      </button>
+                      <span className="notification-actions">
+                        {!n.read && (
+                          <button
+                            className="ghost sm"
+                            aria-label={`Marcar como lida: ${n.title}`}
+                            onClick={() => void center.markRead(n.id)}
+                          >
+                            <Check size={15} aria-hidden />
+                          </button>
+                        )}
+                        <button
+                          className="ghost sm"
+                          aria-label={`Dispensar: ${n.title}`}
+                          onClick={() => void center.dismiss(n.id)}
+                        >
+                          <X size={15} aria-hidden />
+                        </button>
+                      </span>
+                    </article>
+                  ))}
+                </section>
               ))}
             </div>
           ) : (
             <Empty icon={Bell} text="Nada pede a sua atenção agora." />
           )}
-          <footer>
-            O Emerson separa o importante; falha de site/sync e decisão
-            pendente aparecem aqui sem repetir.
-          </footer>
+
         </section>
       )}
     </div>

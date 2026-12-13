@@ -55,7 +55,6 @@ export const demoDemands: Demand[] = [
     id: 1,
     title: "Preparar proposta para Ana",
     front_id: 1,
-    contact: "Ana · exemplo",
     channel: "email",
     stage: "preparar_proposta",
     priority: "alta",
@@ -63,6 +62,7 @@ export const demoDemands: Demand[] = [
     next_action: "Revisar escopo e enviar pelo canal original",
     return_date: null,
     summary: "Pedido de orçamento fictício para explorar o painel.",
+    origin_kind: "email", created_by: "triagem", contact: "Ana Souza <ana@cliente.example>",
   },
   {
     id: 2,
@@ -76,6 +76,23 @@ export const demoDemands: Demand[] = [
     next_action: "Conferir os materiais recebidos",
     return_date: null,
     summary: "Briefing ilustrativo.",
+    origin_kind: "email", created_by: "triagem",
+  },
+  {
+    id: 5,
+    title: "Preparar: Ultrassom (exemplo)",
+    front_id: 102,
+    contact: "Agenda · saude",
+    channel: "agenda",
+    stage: "novo",
+    priority: "normal",
+    due: today(),
+    next_action:
+      "Separar carteirinha do plano (Unimed), documento com foto e exames anteriores.",
+    return_date: null,
+    summary:
+      "Preparação para o compromisso de ultrassom. Levar exames anteriores e chegar 15 minutos antes.",
+    origin_kind: "agenda", created_by: "agenda",
   },
   {
     id: 3,
@@ -233,7 +250,7 @@ export const demoPersonalFronts: PersonalFront[] = [
   { id: 104, name: "Casa", color: "#6d28d9" },
 ];
 export const demoAgendaSettings: AgendaSettings = {
-  view: "semana",
+  view: "mes",
   show_weekend: true,
   day_start: 7,
   day_end: 20,
@@ -333,7 +350,14 @@ export function demoAgendaEvents(): AgendaEvent[] {
     source,
     id: source === "google" ? 0 : id,
     ...(source === "google"
-      ? { read_only: true, google_id: `demo-${id}`, html_link: "" }
+      ? {
+          read_only: true,
+          google_id: `demo-${id}`,
+          html_link: "",
+          calendar_id: id === 86 ? "familia@example" : "primary",
+          calendar_name: id === 86 ? "Família" : "Agenda principal",
+          calendar_primary: id !== 86,
+        }
       : {}),
     title,
     starts_at: start,
@@ -353,7 +377,18 @@ export function demoAgendaEvents(): AgendaEvent[] {
     demoRow(83, "Reunião com cliente sobre a proposta", todayAt(14), 60, 1, "Vídeo"),
     demoRow(84, "Revisar compromissos de amanhã", todayAt(17, 30), 30, 101, ""),
     demoRow(85, "Compromisso de amanhã no Google", new Date(Date.parse(todayAt(9)) + 86400000).toISOString(), 45, null, "Vídeo", "google"),
+    demoRow(86, "Ultrassom (exame) no Google", new Date(Date.parse(todayAt(17)) + 2 * 86400000).toISOString(), 60, null, "Ultramater · exemplo", "google"),
+    demoRow(87, "Consulta de pré-natal no Google", new Date(Date.parse(todayAt(10)) + 4 * 86400000).toISOString(), 60, null, "Clínica · exemplo", "google"),
   );
+  // Mês fictício com compromissos espalhados, para a grade mensal.
+  for (const [offset, title, front] of [
+    [-9, "Visita a cliente", 1], [-5, "Revisão de proposta", 2],
+    [6, "Demonstração para prospect", 3], [9, "Fechamento do mês", 103],
+    [13, "Treinamento da equipe", 4], [17, "Almoço em família", 101],
+  ] as [number, string, number][]) {
+    const start = new Date(Date.parse(todayAt(9)) + offset * 86400000);
+    events.push(demoRow(100 + offset + 20, title, start.toISOString(), 60, front, ""));
+  }
   events.push(
     {
       ref: "event:90",
@@ -596,12 +631,8 @@ const notice = (
 export const demoNotifications: MonitorNotification[] = [
   notice(1, "decisao", "Decisão pendente do Emerson",
     "Criar demanda do orçamento da Ana", "importante", "Emerson"),
-  notice(2, "email", "E-mail para agir",
-    "Orçamento para novo projeto — Ana Souza", "importante", "E-mails"),
   notice(3, "compromisso", "Compromisso em breve",
     "Consulta marcada no Google", "importante", "Visão geral"),
-  notice(4, "emerson", "Novo briefing do Emerson",
-    "Prioridades de hoje separadas", "info", "Emerson"),
 ];
 const service = (
   kind: string, label: string, name: string, status: string,

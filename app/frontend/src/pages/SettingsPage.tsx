@@ -7,7 +7,7 @@ import {
   Trash2,
   X,
 } from "lucide-react";
-import { FormEvent, useEffect, useState } from "react";
+import { FormEvent, useCallback, useEffect, useState } from "react";
 import { isTauri } from "@tauri-apps/api/core";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import {
@@ -20,12 +20,14 @@ import {
   Ollama,
   pullModel,
   Storage,
+  TriageLogEntry,
+  TriageRule,
 } from "../api";
 import type { Monitor } from "../store";
-import { WritingStyle } from "./Reply";
 import { VoicePanel } from "./Voice";
 import { Personalization, Updates } from "./Personalization";
 import { Callout, frontLabel, Panel, soon, Tabs } from "../ui";
+import { ProjectsPanel } from "./Overview";
 
 const OLLAMA_URL = "https://ollama.com/download/windows";
 const emptyAccount = (): AccountInput => ({
@@ -40,13 +42,14 @@ const emptyAccount = (): AccountInput => ({
 type SettingsCategory =
   | "Todas"
   | "Arquivos e Contas"
-  | "IA e Voz"
+  | "Emerson"
   | "Agenda e Regras"
   | "Personalização";
 
 export function SettingsPage({ m }: { m: Monitor }) {
   const offline = !m.connected;
-  const [tab, setTab] = useState<SettingsCategory>("Todas");
+  const tab = (m.settingsTab || "Todas") as SettingsCategory;
+  const setTab = (value: SettingsCategory) => m.setSettingsTab(value);
   const showAll = tab === "Todas";
 
   return (
@@ -67,7 +70,7 @@ export function SettingsPage({ m }: { m: Monitor }) {
           items={[
             { id: "Todas" },
             { id: "Arquivos e Contas" },
-            { id: "IA e Voz" },
+            { id: "Emerson" },
             { id: "Agenda e Regras" },
             { id: "Personalização" },
           ]}
@@ -82,10 +85,17 @@ export function SettingsPage({ m }: { m: Monitor }) {
       )}
       {(showAll || tab === "Arquivos e Contas") && <FilesFolder m={m} />}
       {(showAll || tab === "Arquivos e Contas") && <Accounts m={m} />}
-      {(showAll || tab === "IA e Voz") && <WritingStyle m={m} />}
-      {(showAll || tab === "IA e Voz") && <LocalAi m={m} />}
-      {(showAll || tab === "IA e Voz") && <VoicePanel m={m} />}
+      {(showAll || tab === "Emerson") && <EmersonInfo m={m} />}
+      {(showAll || tab === "Emerson") && <LocalAi m={m} />}
+      {(showAll || tab === "Emerson") && <VoicePanel m={m} />}
+      {(showAll || tab === "Emerson") && <WhatsAppNotify m={m} />}
       {(showAll || tab === "Agenda e Regras") && <GoogleCalendar m={m} />}
+      {(showAll || tab === "Agenda e Regras") && <TriageSettings m={m} />}
+      {(showAll || tab === "Arquivos e Contas") && (
+        <div className="wide">
+          <ProjectsPanel m={m} sites={[]} />
+        </div>
+      )}
       {(showAll || tab === "Agenda e Regras") && <Rules m={m} />}
       {(showAll || tab === "Agenda e Regras") && (
         <Panel title="Lembretes e resumo diário">
@@ -569,8 +579,9 @@ function GoogleCalendar({ m }: { m: Monitor }) {
         <p>
           A conta conectada é a sua agenda de compromissos e fica como está
           (ex.: pbrmarcos@gmail.com) — não precisa trocar. Os compromissos da
-          agenda principal dela aparecem no Monitor, com o selo “Google
-          Agenda” e somente leitura aqui — editar continua no Google. No
+          agendas selecionadas dela (principal e compartilhadas) aparecem no
+          Monitor, com o selo da agenda de origem e somente leitura aqui —
+          editar continua no Google. No
           outro sentido, cada demanda aberta com prazo ou data de retorno
           vira um evento de dia inteiro nessa conta, sem duplicar na tela.
           Vão para o Google o título, a frente, a etapa e a próxima ação.
@@ -603,6 +614,9 @@ function GoogleCalendar({ m }: { m: Monitor }) {
                   {state.read_events ?? 0}
                   {state.read_last_sync
                     ? ` · lidos em ${new Date(state.read_last_sync).toLocaleString("pt-BR", { dateStyle: "short", timeStyle: "short" })}`
+                    : ""}
+                  {state.read_calendars?.length
+                    ? ` · ${state.read_calendars.map((c) => `${c.name}: ${c.count}`).join(", ")}`
                     : ""}
                 </dd>
               </div>
@@ -751,7 +765,7 @@ function LocalAi({ m }: { m: Monitor }) {
   const check = () => api<Ollama>("/ollama").then(m.setOllama).catch(m.fail);
   return (
     <Panel
-      title="IA local"
+      title="Triagem local (bastidores)"
       action={
         <span
           className={`badge ${m.ollama?.available ? (installed ? "success" : "warning") : ""}`}
@@ -766,8 +780,10 @@ function LocalAi({ m }: { m: Monitor }) {
     >
       <div className="panel-body">
         <p>
-          A análise roda neste computador pelo Ollama. Sem ele, as regras
-          continuam triando os e-mails e as mensagens aguardam na fila.
+          Modelo local (Qwen via Ollama) usado só nos bastidores para
+          triar e-mails — não é um assistente e não tem tela própria. Na
+          interface, quem aparece é o Emerson. Sem o modelo, as regras
+          continuam triando.
         </p>
         <label className="field">
           Modelo
@@ -929,6 +945,299 @@ function Application() {
             {soon}
           </div>
         ))}
+      </div>
+    </Panel>
+  );
+}
+
+/** Triagem automática: interruptores, regras aprendidas e log consultável. */
+function TriageSettings({ m }: { m: Monitor }) {
+  const [rules, setRules] = useState<TriageRule[]>([]);
+  const [log, setLog] = useState<TriageLogEntry[]>([]);
+  const [busy, setBusy] = useState(false);
+  const refresh = useCallback(async () => {
+    if (m.preview || !m.connected) return;
+    try {
+      setRules(await api<TriageRule[]>("/triage/rules"));
+      setLog(await api<TriageLogEntry[]>("/triage/log?limit=30"));
+    } catch {
+      /* volta na próxima abertura */
+    }
+  }, [m.connected, m.preview]);
+  useEffect(() => {
+    void refresh();
+  }, [refresh]);
+  async function save(patch: Partial<AppSettings>) {
+    setBusy(true);
+    try {
+      const saved = await api<AppSettings>("/settings", "PUT", patch);
+      m.setSettings(saved);
+      m.setNotice("Triagem atualizada.");
+    } catch (e) {
+      m.fail(e);
+    } finally {
+      setBusy(false);
+    }
+  }
+  const ruleLabel = (rule: TriageRule) =>
+    `${{ suprimir: "Não gerar demanda", rebaixar: "Sem urgência", priorizar: "Urgente" }[rule.kind] ?? rule.kind} · ${
+      { remetente: "remetente", dominio: "domínio", dominio_assunto: "domínio + assunto" }[
+        rule.match_type
+      ] ?? rule.match_type
+    }: ${rule.pattern}${rule.hits ? ` · aplicada ${rule.hits}x` : ""}`;
+  const actionLabel: Record<string, string> = {
+    lido: "Lido",
+    demanda: "Virou demanda",
+    decisao: "Decisão pendente",
+    suprimido: "Suprimido por regra",
+    rebaixado: "Rebaixado",
+    desfeito: "Leitura desfeita",
+    erro_imap: "Erro no servidor",
+  };
+  return (
+    <Panel title="Triagem automática de e-mails" className="wide">
+      <div className="panel-body">
+        <p>
+          O Monitor filtra sozinho: e-mail sem ação sai como lido, e-mail que
+          pede ação vira demanda na frente certa, incerto vira card de
+          decisão. Nada é apagado. O feedback nas demandas automáticas
+          (“não é urgente”, “não replicar assim”) vira regra aprendida aqui.
+        </p>
+        <label className="check-row">
+          <input
+            type="checkbox"
+            checked={m.settings.triage_auto ?? true}
+            disabled={busy || m.preview || !m.connected}
+            onChange={(e) => void save({ triage_auto: e.target.checked })}
+          />
+          Triagem automática ligada
+        </label>
+        <label className="check-row">
+          <input
+            type="checkbox"
+            checked={m.settings.triage_mark_imap ?? true}
+            disabled={busy || m.preview || !m.connected}
+            onChange={(e) => void save({ triage_mark_imap: e.target.checked })}
+          />
+          Marcar como lido também no servidor (IMAP) — reversível, nunca apaga
+        </label>
+        <div className="button-row">
+          <button
+            disabled={busy || m.preview || !m.connected}
+            onClick={() =>
+              void (async () => {
+                setBusy(true);
+                try {
+                  await api("/triage/run", "POST");
+                  await refresh();
+                  await m.refreshInbox();
+                  await m.refreshDemands();
+                  m.setNotice("Triagem executada agora.");
+                } catch (e) {
+                  m.fail(e);
+                } finally {
+                  setBusy(false);
+                }
+              })()
+            }
+          >
+            Rodar triagem agora
+          </button>
+        </div>
+        <h3>Regras aprendidas</h3>
+        {rules.length ? (
+          rules.map((rule) => (
+            <div className="row" key={rule.id}>
+              <span className="row-body">
+                <strong className="truncate">{ruleLabel(rule)}</strong>
+              </span>
+              <button
+                className="ghost sm"
+                disabled={m.preview}
+                onClick={() =>
+                  void api(`/triage/rules/${rule.id}`, "DELETE")
+                    .then(refresh)
+                    .catch(m.fail)
+                }
+              >
+                Remover
+              </button>
+            </div>
+          ))
+        ) : (
+          <p className="small">
+            Nenhuma ainda. Dê feedback numa demanda automática na visão geral
+            e a regra aparece aqui.
+          </p>
+        )}
+        <h3>Últimas decisões da triagem</h3>
+        {log.length ? (
+          log.map((entry) => (
+            <div className="row" key={entry.id}>
+              <span className="row-body">
+                <strong className="truncate">
+                  {actionLabel[entry.action] ?? entry.action} · {entry.subject}
+                </strong>
+                <small className="truncate">
+                  {entry.sender}
+                  {entry.detail ? ` · ${entry.detail}` : ""}
+                  {entry.imap_marked ? " · lido no servidor" : ""}
+                </small>
+              </span>
+              {entry.monitor_read &&
+                ["lido", "suprimido"].includes(entry.action) && (
+                  <button
+                    className="ghost sm"
+                    disabled={m.preview}
+                    onClick={() =>
+                      void api(`/emails/${entry.email_id}/undo-read`, "POST")
+                        .then(async () => {
+                          await refresh();
+                          await m.refreshInbox();
+                        })
+                        .catch(m.fail)
+                    }
+                  >
+                    Desfazer leitura
+                  </button>
+                )}
+            </div>
+          ))
+        ) : (
+          <p className="small">Nada triado ainda.</p>
+        )}
+      </div>
+    </Panel>
+  );
+}
+
+
+function EmersonInfo({ m }: { m: Monitor }) {
+  const [state, setState] = useState<{
+    configured: boolean; status: string; last_sync: string;
+    queued_questions: number;
+  } | null>(null);
+  useEffect(() => {
+    if (!m.connected) return;
+    api<typeof state>("/emerson").then(setState).catch(() => {});
+  }, [m.connected]);
+  return (
+    <Panel title="Emerson">
+      <div className="panel-body">
+        <p>
+          O Emerson é o seu agente pessoal: prioridades, decisões e
+          respostas com o que ele conhece de você — inclusive o seu jeito
+          de escrever, sem perfil para preencher aqui.
+        </p>
+        <p>
+          Como falar com ele pelo Monitor: texto ou áudio (microfone com
+          transcrição local Whisper) na visão geral ou na tela Emerson.
+          Sem a ponte ligada, a pergunta fica na fila local e envia sozinha
+          quando ligar; com a ponte, a resposta chega em minutos.
+        </p>
+        <p>
+          Ponte:{" "}
+          {state
+            ? state.configured
+              ? `ligada${state.last_sync ? ` · última sincronização ${state.last_sync}` : ""}`
+              : "aguardando ligação"
+            : "aguardando ligação"}
+          {state?.queued_questions
+            ? ` · ${state.queued_questions} pergunta(s) na fila`
+            : ""}
+        </p>
+        <button onClick={() => m.setPage("Emerson")}>Abrir o Emerson</button>
+      </div>
+    </Panel>
+  );
+}
+
+type WhatsAppConfig = {
+  enabled: boolean;
+  types: Record<string, boolean>;
+  quiet_start: string;
+  quiet_end: string;
+  state?: string;
+};
+const whatsappTypeLabels: Record<string, string> = {
+  retornos: "Retornos aguardados vencendo",
+  servicos_sites: "Falhas de serviços e sites",
+  redes_sociais: "Desempenho em redes sociais",
+  compromissos: "Compromissos próximos",
+  decisoes: "Decisões pendentes do Emerson",
+};
+
+function WhatsAppNotify({ m }: { m: Monitor }) {
+  const [config, setConfig] = useState<WhatsAppConfig | null>(null);
+  useEffect(() => {
+    if (!m.connected) return;
+    api<WhatsAppConfig>("/notifications/whatsapp")
+      .then(setConfig)
+      .catch(() => {});
+  }, [m.connected]);
+  const save = (next: WhatsAppConfig) => {
+    setConfig(next);
+    void api("/notifications/whatsapp", "PUT", next).catch(() => {});
+  };
+  return (
+    <Panel title="Notificações importantes no WhatsApp">
+      <div className="panel-body">
+        <p>
+          Avisos importantes também na sua conversa com o Emerson no
+          WhatsApp, com o mesmo critério seco da central: só o acionável,
+          sem spam. {config?.state ?? "Aguardando ponte/WhatsApp conectado — nenhum envio ativo."}
+        </p>
+        {config && (
+          <>
+            <label className="check">
+              <input
+                type="checkbox"
+                checked={config.enabled}
+                onChange={(e) =>
+                  save({ ...config, enabled: e.target.checked })
+                }
+              />
+              Ligar canal WhatsApp (quando a ponte estiver conectada)
+            </label>
+            {Object.entries(whatsappTypeLabels).map(([key, label]) => (
+              <label className="check" key={key}>
+                <input
+                  type="checkbox"
+                  checked={!!config.types[key]}
+                  onChange={(e) =>
+                    save({
+                      ...config,
+                      types: { ...config.types, [key]: e.target.checked },
+                    })
+                  }
+                />
+                {label}
+              </label>
+            ))}
+            <div className="button-row">
+              <label>
+                Silêncio das{" "}
+                <input
+                  type="time"
+                  value={config.quiet_start}
+                  onChange={(e) =>
+                    save({ ...config, quiet_start: e.target.value })
+                  }
+                />
+              </label>
+              <label>
+                às{" "}
+                <input
+                  type="time"
+                  value={config.quiet_end}
+                  onChange={(e) =>
+                    save({ ...config, quiet_end: e.target.value })
+                  }
+                />
+              </label>
+            </div>
+          </>
+        )}
       </div>
     </Panel>
   );

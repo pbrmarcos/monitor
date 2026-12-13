@@ -49,15 +49,15 @@ describe("central de notificações e projetos", () => {
     const user = userEvent.setup();
     render(<Bell />);
     const bell = await screen.findByRole("button", {
-      name: /Notificações, 4 não lidas/,
+      name: /Notificações, 2 não lidas/,
     });
     await user.click(bell);
     expect(screen.getByText("Decisão pendente do Emerson")).toBeInTheDocument();
     expect(screen.getByText("Compromisso em breve")).toBeInTheDocument();
     await user.click(
-      screen.getByRole("button", { name: /Dispensar: E-mail para agir/ }),
+      screen.getByRole("button", { name: /Dispensar: Compromisso em breve/ }),
     );
-    expect(screen.queryByText("E-mail para agir")).not.toBeInTheDocument();
+    expect(screen.queryByText("Compromisso em breve")).not.toBeInTheDocument();
     await user.click(
       screen.getByRole("button", { name: "Marcar todas como lidas" }),
     );

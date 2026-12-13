@@ -1,6 +1,12 @@
 import { useEffect, useRef, useState } from "react";
 import { ArrowRight, CircleAlert, X } from "lucide-react";
-import { Demand, stages } from "./api";
+import {
+  api,
+  Demand,
+  DemandAttachment,
+  downloadAttachment,
+  stages,
+} from "./api";
 import { HistoryEvent, isClosed, newDemand } from "./store";
 import { Callout, dateLabel, frontLabel } from "./ui";
 
@@ -173,6 +179,7 @@ export function DemandSheet({
   onAdvance,
   onRemove,
   onRemind,
+  onStage,
 }: {
   demand: Demand;
   history: HistoryEvent[];
@@ -182,8 +189,71 @@ export function DemandSheet({
   onAdvance: () => void;
   onRemove: () => void;
   onRemind: () => void;
+  onStage?: (stage: string) => void;
 }) {
   const [confirming, setConfirming] = useState(false);
+  const [attachments, setAttachments] = useState<DemandAttachment[]>([]);
+  const [attachError, setAttachError] = useState("");
+  const [dragging, setDragging] = useState(false);
+  const [removing, setRemoving] = useState<number | null>(null);
+  const phone = (demand.contact || "").replace(/\D/g, "");
+  const whatsapp =
+    phone.length >= 10
+      ? phone.startsWith("55")
+        ? phone
+        : `55${phone}`
+      : "";
+  const [message, setMessage] = useState(
+    `Olá! Segue o orçamento referente a ${demand.title}. Qualquer dúvida, me chama por aqui. Obrigado!`,
+  );
+  const loadAttachments = () => {
+    if (!persistent) return;
+    api<DemandAttachment[]>(`/demands/${demand.id}/attachments`)
+      .then(setAttachments)
+      .catch(() => {});
+  };
+  useEffect(loadAttachments, [demand.id, persistent]);
+  async function attachFiles(files: FileList | File[]) {
+    setAttachError("");
+    for (const file of Array.from(files)) {
+      try {
+        const data = await new Promise<string>((resolve, reject) => {
+          const reader = new FileReader();
+          reader.onload = () =>
+            resolve(String(reader.result).split(",")[1] || "");
+          reader.onerror = () => reject(reader.error);
+          reader.readAsDataURL(file);
+        });
+        await api(`/demands/${demand.id}/attachments`, "POST", {
+          name: file.name,
+          data,
+        });
+      } catch (e) {
+        setAttachError(
+          e instanceof Error ? e.message : "Não foi possível anexar.",
+        );
+      }
+    }
+    loadAttachments();
+  }
+  async function removeAttachment(item: DemandAttachment, deleteFile: boolean) {
+    await api(
+      `/demands/${demand.id}/attachments/${item.id}?delete_file=${deleteFile}`,
+      "DELETE",
+    ).catch((e) => setAttachError(String(e)));
+    setRemoving(null);
+    loadAttachments();
+  }
+  async function correctAttachment(
+    item: DemandAttachment,
+    patch: Partial<DemandAttachment>,
+  ) {
+    await api(`/demands/${demand.id}/attachments/${item.id}`, "PUT", patch)
+      .catch((e) =>
+        setAttachError(e instanceof Error ? e.message : "Erro ao corrigir."),
+      );
+    loadAttachments();
+  }
   useEffect(() => {
     const close = (e: KeyboardEvent) => e.key === "Escape" && onClose();
     window.addEventListener("keydown", close);
@@ -244,11 +314,142 @@ export function DemandSheet({
           <button className="primary" onClick={onEdit}>
             Editar demanda
           </button>
-          <button disabled={isClosed(demand)} onClick={onAdvance}>
-            Próxima etapa
-            <ArrowRight size={16} />
-          </button>
+          {isClosed(demand) ? (
+            <button onClick={() => onStage?.("acompanhar")}>
+              Reabrir demanda
+            </button>
+          ) : (
+            <>
+              <button onClick={() => onStage?.("concluida")}>
+                Concluir
+              </button>
+              <button
+                disabled={demand.stage === "aguardando_retorno"}
+                onClick={() => onStage?.("aguardando_retorno")}
+              >
+                Aguardando retorno
+              </button>
+              <button onClick={onAdvance}>
+                Próxima etapa
+                <ArrowRight size={16} />
+              </button>
+            </>
+          )}
           <button disabled={isClosed(demand)} onClick={onRemind}>Criar lembrete</button>
+        </div>
+        {whatsapp && (
+          <div className="whatsapp-box">
+            <label className="field">
+              Mensagem do WhatsApp (edite antes de abrir; nada é enviado
+              sozinho)
+              <textarea
+                value={message}
+                onChange={(e) => setMessage(e.target.value)}
+                rows={2}
+              />
+            </label>
+            <a
+              className="button-link"
+              href={`https://wa.me/${whatsapp}?text=${encodeURIComponent(message)}`}
+              target="_blank"
+              rel="noreferrer"
+            >
+              Abrir no WhatsApp
+            </a>
+          </div>
+        )}
+        <div
+          className={`dropzone ${dragging ? "dragging" : ""}`}
+          onDragOver={(e) => {
+            e.preventDefault();
+            setDragging(true);
+          }}
+          onDragLeave={() => setDragging(false)}
+          onDrop={(e) => {
+            e.preventDefault();
+            setDragging(false);
+            void attachFiles(e.dataTransfer.files);
+          }}
+        >
+          <strong>Arquivos da demanda</strong>
+          <p>
+            Arraste o PDF aqui ou escolha o arquivo. Ele é copiado e
+            organizado na pasta do Monitor por frente/tipo/ano — o original
+            não é movido nem apagado. Vale também depois de concluir.
+          </p>
+          <label className="button-link">
+            Anexar arquivo
+            <input
+              type="file"
+              multiple
+              hidden
+              aria-label="Anexar arquivo"
+              onChange={(e) =>
+                e.target.files && void attachFiles(e.target.files)
+              }
+            />
+          </label>
+          {attachError && <p role="alert">{attachError}</p>}
+          {attachments.map((item) => (
+            <div className="row attachment-row" key={item.id}>
+              <span className="row-body">
+                <strong>{item.file_name}</strong>
+                <small>
+                  {item.kind}
+                  {item.person ? ` · ${item.person}` : ""}
+                  {item.doc_date ? ` · ${item.doc_date}` : ""}
+                  {item.number ? ` · nº ${item.number}` : ""} · original:{" "}
+                  {item.original_name}
+                </small>
+                <small>{item.organized_path}</small>
+              </span>
+              <span className="button-row">
+                <button
+                  className="ghost sm"
+                  onClick={() =>
+                    void downloadAttachment(demand.id, item).catch((e) =>
+                      setAttachError(String(e)),
+                    )
+                  }
+                >
+                  Abrir/baixar
+                </button>
+                <button
+                  className="ghost sm"
+                  onClick={() => {
+                    const kind = window.prompt("Tipo do arquivo", item.kind);
+                    if (kind && kind !== item.kind)
+                      void correctAttachment(item, { kind });
+                  }}
+                >
+                  Corrigir tipo
+                </button>
+                {removing === item.id ? (
+                  <>
+                    <button
+                      className="ghost sm"
+                      onClick={() => void removeAttachment(item, false)}
+                    >
+                      Só desvincular (manter arquivo)
+                    </button>
+                    <button
+                      className="danger sm"
+                      onClick={() => void removeAttachment(item, true)}
+                    >
+                      Apagar arquivo organizado
+                    </button>
+                  </>
+                ) : (
+                  <button
+                    className="ghost sm danger"
+                    onClick={() => setRemoving(item.id)}
+                  >
+                    Remover anexo
+                  </button>
+                )}
+              </span>
+            </div>
+          ))}
         </div>
         <div className="history">
           <h3>Histórico</h3>

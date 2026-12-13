@@ -21,7 +21,7 @@ from datetime import date, datetime, timedelta, timezone
 from datetime import time as day_time
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 from http.server import BaseHTTPRequestHandler, HTTPServer
-from urllib.parse import parse_qs, urlencode, urlparse
+from urllib.parse import parse_qs, quote, urlencode, urlparse
 
 import httpx
 from sqlmodel import Session, select
@@ -33,11 +33,16 @@ AUTH_URL = 'https://accounts.google.com/o/oauth2/v2/auth'
 TOKEN_URL = 'https://oauth2.googleapis.com/token'
 USERINFO_URL = 'https://www.googleapis.com/oauth2/v3/userinfo'
 EVENTS_URL = 'https://www.googleapis.com/calendar/v3/calendars/primary/events'
-SCOPES = 'https://www.googleapis.com/auth/calendar.events email'
+CALENDAR_LIST_URL = 'https://www.googleapis.com/calendar/v3/users/me/calendarList'
+# calendar.readonly permite listar as outras agendas da conta (próprias e
+# compartilhadas selecionadas); conexões antigas sem ele leem só a
+# principal e a tela avisa para reconectar.
+SCOPES = ('https://www.googleapis.com/auth/calendar.events '
+          'https://www.googleapis.com/auth/calendar.readonly email')
 SECRET_REF = 'google:client_secret'
 TOKEN_REF = 'google:refresh_token'
 STAGES = {'novo': 'Novo', 'qualificacao': 'Em qualificação', 'preparar_proposta': 'Preparar proposta',
-          'proposta_enviada': 'Proposta enviada', 'acompanhar': 'Acompanhar'}
+          'proposta_enviada': 'Proposta enviada', 'acompanhar': 'Acompanhar', 'aguardando_retorno': 'Aguardando retorno', 'concluida': 'Concluída'}
 TRANSPORT = None  # substituído nos testes
 _lock = threading.Lock()
 _read_lock = threading.Lock()
@@ -45,8 +50,8 @@ _access: dict = {}
 _pending: dict = {}
 _read_cache: dict = {}  # janela -> (instante monotônico, eventos mapeados)
 READ_CACHE_SECONDS = 120
-READ_PAST_DAYS = 7
-READ_FUTURE_DAYS = 60
+READ_PAST_DAYS = 31
+READ_FUTURE_DAYS = 90
 
 
 class CalendarError(Exception):
@@ -76,9 +81,18 @@ def status(db: Session, vault) -> dict:
         'error': _get(db, 'google_error'),
         'events': len(db.exec(select(CalendarLink).where(CalendarLink.fingerprint != '')).all()) + len(db.exec(select(ReminderCalendarLink).where(ReminderCalendarLink.fingerprint != '')).all()),
         'read_events': int(_get(db, 'google_read_events') or 0),
+        'read_calendars': _read_calendars(db),
         'read_last_sync': _get(db, 'google_read_last_sync') or None,
         'read_error': _get(db, 'google_read_error'),
     }
+
+
+def _read_calendars(db) -> list:
+    try:
+        value = json.loads(_get(db, 'google_read_calendars') or '[]')
+        return value if isinstance(value, list) else []
+    except ValueError:
+        return []
 
 
 def disconnect(engine, vault) -> None:
@@ -92,7 +106,8 @@ def disconnect(engine, vault) -> None:
         for link in db.exec(select(ReminderCalendarLink)).all():
             db.delete(link)
         for key in ('google_email', 'google_error', 'google_last_sync',
-                    'google_read_error', 'google_read_last_sync', 'google_read_events'):
+                    'google_read_error', 'google_read_last_sync', 'google_read_events',
+                    'google_read_calendars'):
             if row := db.get(Setting, key):
                 db.delete(row)
         db.commit()
@@ -408,7 +423,7 @@ def _is_own(item, own_ids):
     return 'monitor_demand' in private or 'monitor_reminder' in private
 
 
-def map_event(item, zone):
+def map_event(item, zone, calendar=None):
     """Evento do Google -> item da agenda unificada, somente leitura."""
     starts, all_day = _parse_moment(item.get('start'), zone)
     if starts is None:
@@ -427,10 +442,60 @@ def map_event(item, zone):
         'status': 'pendente', 'demand_id': None, 'reminder_minutes': None,
         'origin_key': None, 'created_at': starts,
         'html_link': item.get('htmlLink') or '',
+        'calendar_id': (calendar or {}).get('id', 'primary'),
+        'calendar_name': (calendar or {}).get('name', ''),
+        'calendar_primary': bool((calendar or {}).get('primary', True)),
+        '_dedupe': (item.get('iCalUID') or google_id),
     }
 
 
+def _calendar_list(client, headers):
+    """Agendas da conta: principal + próprias/compartilhadas selecionadas.
+
+    Devolve (agendas, erro). Sem o escopo de leitura da lista (conexão
+    antiga), cai para só a principal e devolve o aviso — nunca quebra.
+    """
+    primary = {'id': 'primary', 'name': 'Agenda principal', 'primary': True}
+    try:
+        response = client.get(CALENDAR_LIST_URL, headers=headers,
+                              params={'minAccessRole': 'reader',
+                                      'showHidden': 'false', 'maxResults': '100'})
+        if response.status_code in (401, 403):
+            return [primary], ('Só a agenda principal foi lida: reconecte a '
+                               'conta em Configurações › Google Agenda para '
+                               'ler também as outras agendas.')
+        response.raise_for_status()
+        items = response.json().get('items') or []
+    except (httpx.HTTPError, ValueError):
+        return [primary], ''
+    calendars = []
+    for item in items:
+        if item.get('deleted') or item.get('hidden'):
+            continue
+        if not item.get('primary') and item.get('selected') is False:
+            continue
+        if item.get('accessRole') not in ('owner', 'writer', 'reader', None):
+            continue
+        calendars.append({
+            'id': str(item.get('id') or ''),
+            'name': (item.get('summaryOverride') or item.get('summary')
+                     or 'Agenda sem nome'),
+            'primary': bool(item.get('primary')),
+        })
+    calendars = [c for c in calendars if c['id']][:20]
+    if not any(c['primary'] for c in calendars):
+        calendars.insert(0, primary)
+    calendars.sort(key=lambda c: not c['primary'])
+    return calendars, ''
+
+
 def _fetch_events(engine, vault, start, end, zone_name):
+    """Lê todas as agendas selecionadas da conta, somente leitura.
+
+    Devolve (eventos, agendas com contagem, aviso). O mesmo convite em
+    duas agendas aparece uma vez (dedupe por iCalUID+início, principal
+    primeiro); eventos criados pelo Monitor ficam escondidos.
+    """
     zone = _zone(zone_name)
     with Session(engine) as db:
         own_ids = _own_event_ids(db)
@@ -440,38 +505,65 @@ def _fetch_events(engine, vault, start, end, zone_name):
         'singleEvents': 'true', 'orderBy': 'startTime',
         'timeZone': zone_name or 'America/Sao_Paulo', 'maxResults': '250',
     }
-    mapped, page_token = [], None
+    mapped, seen = [], set()
     with _client() as client:
         headers = {'Authorization': f'Bearer {_token(engine, vault, client)}'}
-        while True:
-            query = {**params, **({'pageToken': page_token} if page_token else {})}
-            response = client.get(EVENTS_URL, headers=headers, params=query)
-            response.raise_for_status()
-            payload = response.json()
-            for item in payload.get('items') or []:
-                if item.get('status') == 'cancelled' or _is_own(item, own_ids):
-                    continue
-                if entry := map_event(item, zone):
+        calendars, calendars_error = _calendar_list(client, headers)
+        for calendar in calendars:
+            calendar['count'] = 0
+            url = ('https://www.googleapis.com/calendar/v3/calendars/'
+                   f"{quote(calendar['id'], safe='')}/events")
+            page_token = None
+            while True:
+                query = {**params, **({'pageToken': page_token} if page_token else {})}
+                response = client.get(url, headers=headers, params=query)
+                if response.status_code in (403, 404) and not calendar['primary']:
+                    calendar['error'] = 'sem acesso de leitura'
+                    break
+                response.raise_for_status()
+                payload = response.json()
+                for item in payload.get('items') or []:
+                    if item.get('status') == 'cancelled' or _is_own(item, own_ids):
+                        continue
+                    entry = map_event(item, zone, calendar)
+                    if not entry:
+                        continue
+                    key = (entry['_dedupe'], entry['starts_at'].isoformat())
+                    if key in seen:
+                        continue
+                    seen.add(key)
+                    calendar['count'] += 1
                     mapped.append(entry)
-            page_token = payload.get('nextPageToken')
-            if not page_token:
-                break
+                page_token = payload.get('nextPageToken')
+                if not page_token:
+                    break
+    for entry in mapped:
+        entry.pop('_dedupe', None)
     mapped.sort(key=lambda e: (e['starts_at'], not e['all_day'], e['ref']))
-    return mapped
+    return mapped, calendars, calendars_error
 
 
 def list_events(engine, vault, start=None, end=None, zone_name='America/Sao_Paulo', force=False):
-    """Compromissos da agenda principal da conta conectada, somente leitura.
+    """Compromissos das agendas selecionadas da conta conectada, somente leitura.
 
-    Janela padrão: 7 dias atrás a 60 dias à frente. Sem conta conectada,
+    Janela padrão: 31 dias atrás a 90 dias à frente (mês em tela e
+    próximos). Sem conta conectada,
     devolve lista vazia sem erro; com falha de rede/Google, devolve o erro
     (e os eventos em cache, se houver) para a agenda local seguir de pé.
     """
     with Session(engine) as db:
         email = _get(db, 'google_email')
     token = vault.get(TOKEN_REF) if vault else None
+    moment0 = now()
+    win_start = as_utc(start) if start else moment0 - timedelta(days=READ_PAST_DAYS)
+    win_end = as_utc(end) if end else moment0 + timedelta(days=READ_FUTURE_DAYS)
     if not token:
-        return {'connected': False, 'email': email, 'events': [], 'error': ''}
+        with Session(engine) as db:
+            configured = bool(_get(db, 'google_client_id') and vault and vault.get(SECRET_REF))
+        return {'connected': False, 'email': email, 'events': [], 'error': '',
+                'configured': configured, 'diagnosis': 'nao_conectado',
+                'window_start': win_start, 'window_end': win_end,
+                'last_sync': None, 'calendars': [], 'calendars_error': ''}
     moment = now()
     start = as_utc(start) if start else moment - timedelta(days=READ_PAST_DAYS)
     end = as_utc(end) if end else moment + timedelta(days=READ_FUTURE_DAYS)
@@ -482,28 +574,65 @@ def list_events(engine, vault, start=None, end=None, zone_name='America/Sao_Paul
            start.date().isoformat(), end.date().isoformat(), zone_name)
     cached = _read_cache.get(key)
     if cached and not force and time.monotonic() - cached[0] < READ_CACHE_SECONDS:
-        return {'connected': True, 'email': email, 'events': list(cached[1]), 'error': ''}
+        events, calendars, calendars_error = cached[1]
+        events = list(events)
+        return {'connected': True, 'email': email, 'events': events, 'error': '',
+                'configured': True,
+                'diagnosis': 'ok' if events else 'vazio',
+                'window_start': start, 'window_end': end, 'last_sync': None,
+                'calendars': calendars, 'calendars_error': calendars_error}
     error = ''
+    calendars, calendars_error = [], ''
     with _read_lock:
         try:
-            events = _fetch_events(engine, vault, start, end, zone_name)
+            events, calendars, calendars_error = _fetch_events(
+                engine, vault, start, end, zone_name)
         except CalendarError as failure:
-            error, events = str(failure), list(cached[1]) if cached else []
+            error = str(failure)
+            events, calendars, calendars_error = cached[1] if cached else ([], [], '')
+            events = list(events)
         except httpx.HTTPStatusError as failure:
             code = failure.response.status_code
             error = ('O Google recusou a leitura da agenda. Verifique se a API Google Calendar está ativada no projeto.'
                      if code == 403 else f'O Google Agenda respondeu com erro {code} ao ler os compromissos.')
-            events = list(cached[1]) if cached else []
+            events, calendars, calendars_error = cached[1] if cached else ([], [], '')
+            events = list(events)
         except (httpx.HTTPError, ValueError):
             error = 'Sem conexão com o Google Agenda para ler os compromissos. A agenda local continua aqui.'
-            events = list(cached[1]) if cached else []
+            events, calendars, calendars_error = cached[1] if cached else ([], [], '')
+            events = list(events)
     if not error:
-        _read_cache[key] = (time.monotonic(), list(events))
+        _read_cache[key] = (time.monotonic(),
+                            (list(events), calendars, calendars_error))
+    last_sync = None
     with Session(engine) as db:
         _put(db, 'google_read_error', error)
         if not error:
-            _put(db, 'google_read_last_sync', now().isoformat())
+            last_sync = now()
+            _put(db, 'google_read_last_sync', last_sync.isoformat())
             _put(db, 'google_read_events', str(len(events)))
+            _put(db, 'google_read_calendars', json.dumps(
+                [{'name': c.get('name', ''), 'primary': bool(c.get('primary')),
+                  'count': int(c.get('count', 0))} for c in calendars],
+                ensure_ascii=False))
+            if not email:
+                # Conta conectada sem e-mail gravado (conexão antiga):
+                # busca o perfil uma vez para a tela mostrar qual conta é.
+                try:
+                    with _client() as client:
+                        profile = client.get(USERINFO_URL, headers={
+                            'Authorization': f'Bearer {_token(engine, vault, client)}'})
+                    if profile.status_code == 200:
+                        email = profile.json().get('email', '') or email
+                        if email:
+                            _put(db, 'google_email', email)
+                except Exception:
+                    pass
         db.commit()
-    return {'connected': bool(vault.get(TOKEN_REF)), 'email': email,
-            'events': events, 'error': error}
+    connected = bool(vault.get(TOKEN_REF))
+    diagnosis = ('erro' if error else 'ok' if events else 'vazio') \
+        if connected else 'nao_conectado'
+    return {'connected': connected, 'email': email, 'events': events,
+            'error': error, 'configured': True, 'diagnosis': diagnosis,
+            'window_start': start, 'window_end': end, 'last_sync': last_sync,
+            'calendars': calendars, 'calendars_error': calendars_error}

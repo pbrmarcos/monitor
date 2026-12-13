@@ -34,6 +34,9 @@ class FakeGoogle:
         self.events, self.external, self.requests = {}, [], []
         self.fail_read = False
         self.read_requests = []
+        self.calendars = None  # None = só principal; lista = calendarList
+        self.secondary = {}  # calendar_id -> eventos externos
+        self.calendar_list_status = 200
 
     def __call__(self, request):
         self.requests.append(request)
@@ -48,10 +51,22 @@ class FakeGoogle:
         assert request.headers['Authorization'] == 'Bearer acesso'
         if path.endswith('/userinfo'):
             return httpx.Response(200, json={'email': 'pessoa@example.com'})
+        if path.endswith('/calendarList'):
+            if self.calendar_list_status != 200:
+                return httpx.Response(self.calendar_list_status, json={})
+            items = self.calendars if self.calendars is not None else [
+                {'id': 'pessoa@example.com', 'summary': 'pessoa@example.com',
+                 'primary': True, 'selected': True, 'accessRole': 'owner'}]
+            return httpx.Response(200, json={'items': items})
         if request.method == 'GET' and path.endswith('/events'):
             self.read_requests.append(request)
             if self.fail_read:
                 raise httpx.ConnectError('sem rede', request=request)
+            calendar_id = path.split('/calendars/')[1].split('/')[0]
+            from urllib.parse import unquote
+            calendar_id = unquote(calendar_id)
+            if calendar_id in self.secondary:
+                return httpx.Response(200, json={'items': self.secondary[calendar_id]})
             items = list(self.events.values()) + self.external
             params = parse_qs(request.url.query.decode())
             if params.get('pageToken') == ['pagina-2']:
@@ -154,18 +169,22 @@ def test_google_commitments_appear_read_only_without_duplicating_own_events(tmp_
         assert consulta['location'] == 'Clínica Exemplo' and consulta['front_id'] is None
         aniversario = next(e for e in listing['events'] if e['title'].startswith('Aniversário'))
         assert aniversario['all_day'] is True
-        assert listing['google'] == {'connected': True, 'email': 'pessoa@example.com',
-                                      'error': '', 'read_only': True, 'count': 2}
+        assert listing['google']['connected'] is True
+        assert listing['google']['email'] == 'pessoa@example.com'
+        assert listing['google']['error'] == ''
+        assert listing['google']['count'] == 2
+        assert listing['google']['diagnosis'] == 'ok'
+        assert listing['google']['window_start'] and listing['google']['window_end']
 
-        # Janela padrão 7 dias atrás a 60 à frente, singleEvents ordenado, fuso local.
+        # Janela padrão 31 dias atrás a 90 à frente, singleEvents ordenado, fuso local.
         assert len(google.read_requests) == 2  # paginação seguida até o fim
         params = parse_qs(google.read_requests[0].url.query.decode())
         assert params['singleEvents'] == ['true'] and params['orderBy'] == ['startTime']
         assert params['timeZone'] == ['America/Sao_Paulo']
         time_min = datetime.fromisoformat(params['timeMin'][0].replace('Z', '+00:00'))
         time_max = datetime.fromisoformat(params['timeMax'][0].replace('Z', '+00:00'))
-        assert timedelta(days=6, hours=23) < now - time_min < timedelta(days=7, hours=1)
-        assert timedelta(days=59, hours=23) < time_max - now < timedelta(days=60, hours=1)
+        assert timedelta(days=30, hours=23) < now - time_min < timedelta(days=31, hours=1)
+        assert timedelta(days=89, hours=23) < time_max - now < timedelta(days=90, hours=1)
 
         # Cache curto: segunda leitura da mesma janela não chama o Google de novo.
         api.get('/agenda/events')
@@ -235,3 +254,62 @@ def test_map_event_handles_naive_datetime_and_all_day_end():
     assert all_day['ends_at'] - all_day['starts_at'] == timedelta(days=1)
     assert gcal.map_event({'id': 'c', 'start': {}}, zone) is None
     assert gcal.map_event({'id': 'd', 'start': {'dateTime': 'lixo'}}, zone) is None
+
+
+def test_reads_selected_secondary_calendars_with_dedupe_and_counts(tmp_path, google):
+    """Exame fora da principal aparece, com agenda de origem e contagem."""
+    with TestClient(create_app(tmp_path, 'session', False, secret_store=MemoryStore()),
+                    headers=HEADERS) as api:
+        connect(api)
+        now = datetime.now(timezone.utc)
+        start = iso(now + timedelta(days=2, hours=3))
+        end = iso(now + timedelta(days=2, hours=4))
+        google.calendars = [
+            {'id': 'pessoa@example.com', 'summary': 'pessoa@example.com',
+             'primary': True, 'selected': True, 'accessRole': 'owner'},
+            {'id': 'familia@example.com', 'summary': 'Família',
+             'selected': True, 'accessRole': 'reader'},
+            {'id': 'oculta@example.com', 'summary': 'Não selecionada',
+             'selected': False, 'accessRole': 'owner'},
+        ]
+        google.external = [
+            {'id': 'ext-convite', 'iCalUID': 'convite-1', 'status': 'confirmed',
+             'summary': 'Ultrassom', 'start': {'dateTime': start},
+             'end': {'dateTime': end}}]
+        google.secondary = {
+            'familia@example.com': [
+                # Mesmo convite na agenda da família: não duplica.
+                {'id': 'fam-convite', 'iCalUID': 'convite-1', 'status': 'confirmed',
+                 'summary': 'Ultrassom', 'start': {'dateTime': start},
+                 'end': {'dateTime': end}},
+                {'id': 'fam-exame', 'iCalUID': 'exame-1', 'status': 'confirmed',
+                 'summary': 'Exame de sangue',
+                 'start': {'dateTime': iso(now + timedelta(days=3))},
+                 'end': {'dateTime': iso(now + timedelta(days=3, hours=1))}},
+            ],
+            'oculta@example.com': [
+                {'id': 'oculto', 'status': 'confirmed', 'summary': 'Oculto',
+                 'start': {'dateTime': start}, 'end': {'dateTime': end}}],
+        }
+        listing = api.get('/agenda/events').json()
+        titles = [e['title'] for e in listing['events']]
+        assert titles.count('Ultrassom') == 1
+        assert 'Exame de sangue' in titles and 'Oculto' not in titles
+        exame = next(e for e in listing['events'] if e['title'] == 'Exame de sangue')
+        assert exame['calendar_name'] == 'Família'
+        assert exame['calendar_primary'] is False and exame['read_only'] is True
+        calendars = {c['name']: c['count'] for c in listing['google']['calendars']}
+        assert calendars == {'pessoa@example.com': 1, 'Família': 1}
+        status = api.get('/calendar').json()
+        assert {c['name']: c['count'] for c in status['read_calendars']} == calendars
+
+
+def test_old_scope_without_calendar_list_falls_back_to_primary(tmp_path, google):
+    with TestClient(create_app(tmp_path, 'session', False, secret_store=MemoryStore()),
+                    headers=HEADERS) as api:
+        connect(api)
+        google.calendar_list_status = 403
+        listing = api.get('/agenda/events').json()
+        assert listing['google']['connected'] is True
+        assert 'reconecte a conta' in listing['google']['calendars_error']
+        assert listing['google']['calendars'][0]['primary'] is True

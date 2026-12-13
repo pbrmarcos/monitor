@@ -136,12 +136,11 @@ def check_all(engine, identifier=None, *, transport=None, certificate=certificat
                 elif result['ok'] and incident:
                     incident.closed_at = instant
                     db.add(incident)
-                    db.add(Notice(key=f'site:up:{incident.id}', kind='site', title=f'{site.name} voltou a responder', body='Checagem local concluída com sucesso.', front_id=site.front_id, source_type='site', source_ref=str(site.id), action_page='Sites'))
                 expiry = result['ssl_expires']
                 if expiry and expiry < instant + timedelta(days=14):
                     key = f'site:ssl:{site.id}:{expiry.date()}'
                     if not db.exec(select(Notice).where(Notice.key == key)).first():
-                        db.add(Notice(key=key, kind='site', title=f'Certificado de {site.name} perto do vencimento', body=f'Validade até {expiry.date().isoformat()}.'))
+                        db.add(Notice(key=key, kind='site', title=f'Certificado de {site.name} perto do vencimento', body=f'Validade até {expiry.date().isoformat()}.', severity='importante', front_id=site.front_id, source_type='site', source_ref=str(site.id), action_page='Sites'))
                 db.exec(delete(SiteCheck).where(SiteCheck.checked_at < instant - timedelta(days=35)))
                 db.commit()
         return True

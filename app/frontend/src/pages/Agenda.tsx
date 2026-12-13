@@ -124,8 +124,12 @@ export function eventFrontLabel(event: AgendaEvent, settings: AgendaSettings): s
     ? "Google Agenda"
     : agendaFrontLabel(event.front_id, settings);
 }
-export function GoogleBadge() {
-  return <span className="google-badge">Google Agenda</span>;
+export function GoogleBadge({ event }: { event?: AgendaEvent }) {
+  const name =
+    event && !event.calendar_primary && event.calendar_name
+      ? `Google · ${event.calendar_name}`
+      : "Google Agenda";
+  return <span className="google-badge">{name}</span>;
 }
 /** Compromissos de um dia (dia todo primeiro, depois por horário). */
 export function eventsOnDay(events: AgendaEvent[], day: Date): AgendaEvent[] {
@@ -155,7 +159,7 @@ export function weekSummary(events: AgendaEvent[], monday: Date) {
 }
 
 const defaultSettings: AgendaSettings = {
-  view: "semana",
+  view: "mes",
   show_weekend: true,
   day_start: 7,
   day_end: 20,
@@ -270,6 +274,11 @@ export function Agenda({
           error: "",
           read_only: true,
           count: demoAgendaEvents().filter(isGoogleEvent).length,
+          diagnosis: "ok",
+          calendars: [
+            { name: "Agenda principal", primary: true, count: 3 },
+            { name: "Família", primary: false, count: 1 },
+          ],
         }
       : null,
   );
@@ -279,9 +288,9 @@ export function Agenda({
   const previewRef = useRef<DragPreview | null>(null);
   previewRef.current = preview;
 
-  const view = (["semana", "dia", "lista"].includes(String(settings.view))
+  const view = (["mes", "semana", "dia", "lista"].includes(String(settings.view))
     ? settings.view
-    : "semana") as "semana" | "dia" | "lista";
+    : "mes") as "mes" | "semana" | "dia" | "lista";
   const dayStart = hourSetting(settings.day_start, 7);
   const dayEnd = Math.max(dayStart + 1, hourSetting(settings.day_end, 20));
   const monday = mondayOf(anchor);
@@ -302,9 +311,13 @@ export function Agenda({
   async function load() {
     if (m.preview || !m.connected) return;
     try {
+      // Janela larga: mês anterior, mês em tela, mês seguinte e os
+      // próximos compromissos (exames/consultas) sem nova busca.
+      const rangeStart = new Date(anchor.getFullYear(), anchor.getMonth() - 1, 1);
+      const rangeEnd = new Date(anchor.getFullYear(), anchor.getMonth() + 2, 1);
       const data = await agendaEvents(
-        addDays(monday, -7).toISOString(),
-        addDays(monday, 60).toISOString(),
+        rangeStart.toISOString(),
+        rangeEnd.toISOString(),
       );
       setEvents(Array.isArray(data.events) ? data.events : []);
       setGoogle(data.google ?? null);
@@ -576,7 +589,9 @@ export function Agenda({
   }
 
   const rangeLabel =
-    view === "dia"
+    home || view === "mes"
+      ? anchor.toLocaleDateString("pt-BR", { month: "long", year: "numeric" })
+      : view === "dia"
       ? anchor.toLocaleDateString("pt-BR", {
           weekday: "long",
           day: "numeric",
@@ -585,7 +600,14 @@ export function Agenda({
       : view === "lista"
         ? `Próximos 14 dias a partir de ${anchor.toLocaleDateString("pt-BR", { day: "numeric", month: "short" })}`
         : `${monday.toLocaleDateString("pt-BR", { day: "numeric", month: "short" })} – ${addDays(monday, 6).toLocaleDateString("pt-BR", { day: "numeric", month: "short" })}`;
-  const step = home ? 7 : view === "dia" ? 1 : 7;
+  const stepMonth = home || view === "mes";
+  const step = view === "dia" && !home ? 1 : 7;
+  const shiftAnchor = (direction: 1 | -1) =>
+    setAnchor(
+      stepMonth
+        ? new Date(anchor.getFullYear(), anchor.getMonth() + direction, 1)
+        : addDays(anchor, direction * step),
+    );
 
   return (
     <Panel
@@ -595,7 +617,7 @@ export function Agenda({
         <div className="agenda-toolbar">
           <button
             className="ghost sm"
-            onClick={() => setAnchor(addDays(anchor, -step))}
+            onClick={() => shiftAnchor(-1)}
             aria-label="Período anterior"
           >
             <ChevronLeft size={16} aria-hidden />
@@ -608,7 +630,7 @@ export function Agenda({
           </button>
           <button
             className="ghost sm"
-            onClick={() => setAnchor(addDays(anchor, step))}
+            onClick={() => shiftAnchor(1)}
             aria-label="Próximo período"
           >
             <ChevronRight size={16} aria-hidden />
@@ -617,6 +639,7 @@ export function Agenda({
           <div className="segmented" role="group" aria-label="Visão da agenda">
             {(
               [
+                ["mes", "Mês"],
                 ["semana", "Semana"],
                 ["dia", "Dia"],
                 ["lista", "Lista"],
@@ -659,36 +682,19 @@ export function Agenda({
         <strong>{rangeLabel}</strong>
         <span>
           {home
-            ? "Clique num dia da semana para ver o dia completo · clique no compromisso para abrir"
-            : "Clique num horário vazio para criar · arraste para mover · clique no compromisso para editar"}
+            ? "Mês e próximos compromissos · clique num dia para ver"
+            : view === "mes"
+              ? "Clique num dia para ver os compromissos dele"
+              : "Clique num horário vazio para criar · arraste para mover · clique no compromisso para editar"}
         </span>
       </div>
-      {google?.error ? (
-        <div className="agenda-note">
-          <Callout tone="error" role="alert">
-            {google.error} Os compromissos deste computador continuam aqui.
-          </Callout>
-        </div>
-      ) : google?.connected ? (
-        <p className="agenda-google-note">
-          <GoogleBadge /> conectado{google.email ? ` (${google.email})` : ""}:
-          os compromissos dessa conta aparecem aqui e são somente leitura no
-          Monitor; as demandas com data vão para ela.
-        </p>
-      ) : (
-        !m.preview &&
-        !fallback && (
-          <p className="agenda-google-note">
-            Quer ver aqui os compromissos da sua conta Google conectada
-            (ex.: pbrmarcos@gmail.com)?{" "}
-            <button
-              className="link"
-              onClick={() => m.setPage("Configurações")}
-            >
-              Conectar em Configurações › Google Agenda
-            </button>
-          </p>
-        )
+      {!m.preview && !fallback && (
+        <AgendaDiagnosis
+          google={google}
+          eventCount={visibleEvents.length}
+          onConnect={() => m.setPage("Configurações")}
+          onRetry={() => void load()}
+        />
       )}
       {fallback && !m.preview && (
         <div className="agenda-note">
@@ -699,6 +705,7 @@ export function Agenda({
           </Callout>
         </div>
       )}
+      {!home && (
       <div className="agenda-legend" aria-label="Filtrar por frente">
         {allFronts(settings).map((front) => {
           const hidden = settings.hidden_fronts.includes(front.id);
@@ -727,6 +734,7 @@ export function Agenda({
           );
         })}
       </div>
+      )}
       {settingsOpen && (
         <AgendaSettingsForm
           settings={settings}
@@ -737,12 +745,19 @@ export function Agenda({
       )}
       {home ? (
         <HomeAgenda
-          monday={monday}
-          focus={startOfDay(anchor)}
+          anchor={anchor}
           events={visibleEvents}
           settings={settings}
           now={now}
-          onFocus={(day) => setAnchor(day)}
+          onOpen={openEdit}
+          onCreate={openCreate}
+        />
+      ) : view === "mes" ? (
+        <MonthAgenda
+          anchor={anchor}
+          events={visibleEvents}
+          settings={settings}
+          now={now}
           onOpen={openEdit}
           onCreate={openCreate}
         />
@@ -936,7 +951,7 @@ export function Agenda({
                             {event.source === "reminder" && (
                               <Bell size={11} aria-hidden />
                             )}
-                            {isGoogleEvent(event) && <GoogleBadge />}
+                            {isGoogleEvent(event) && <GoogleBadge event={event} />}
                           </small>
                           <strong>{event.title}</strong>
                           {height > 68 && event.location && (
@@ -1066,166 +1081,352 @@ export function Agenda({
   );
 }
 
+/** Grade do mês: 6 semanas começando na segunda-feira da semana do dia 1. */
+export function monthGrid(anchor: Date): Date[] {
+  const first = new Date(anchor.getFullYear(), anchor.getMonth(), 1);
+  const start = mondayOf(first);
+  return Array.from({ length: 42 }, (_, i) => addDays(start, i));
+}
+
+const shortDate = (iso?: string | null) =>
+  iso
+    ? new Date(iso).toLocaleDateString("pt-BR", {
+        day: "numeric",
+        month: "short",
+        year: "numeric",
+      })
+    : "";
+
 /**
- * Home: semana resumida em faixa compacta (chips/contagem por dia) e o dia
- * em destaque completo, em linha do tempo. Clicar num dia o torna o destaque.
+ * Por que a agenda está zerada — em linguagem simples, nunca só "zero".
+ * Conta não conectada, erro de leitura ou janela realmente vazia.
  */
-function HomeAgenda({
-  monday,
-  focus,
+export function AgendaDiagnosis({
+  google,
+  eventCount,
+  onConnect,
+  onRetry,
+}: {
+  google: AgendaGoogleState | null;
+  eventCount: number;
+  onConnect: () => void;
+  onRetry: () => void;
+}) {
+  if (!google) return null;
+  if (google.error || google.diagnosis === "erro")
+    return (
+      <div className="agenda-note">
+        <Callout tone="error" role="alert">
+          Não consegui ler o Google Agenda
+          {google.email ? ` (${google.email})` : ""}: {google.error} Os
+          compromissos deste computador continuam aqui.{" "}
+          <button className="link" onClick={onRetry}>
+            Tentar de novo
+          </button>{" "}
+          ou confira a conexão em{" "}
+          <button className="link" onClick={onConnect}>
+            Configurações › Google Agenda
+          </button>
+          .
+        </Callout>
+      </div>
+    );
+  if (!google.connected)
+    return (
+      <div className="agenda-diagnosis" role="status">
+        <strong>
+          Nenhum compromisso do Google aqui ainda: a conta não está conectada
+          ao Monitor.
+        </strong>
+        <span>
+          Passo único: em Configurações › Google Agenda, conecte a conta dos
+          seus compromissos (ex.: pbrmarcos@gmail.com) e autorize no
+          navegador. Exames e consultas dessa agenda passam a aparecer aqui,
+          no mês e nos próximos.
+        </span>
+        <button className="primary sm" onClick={onConnect}>
+          Conectar em Configurações › Google Agenda
+        </button>
+      </div>
+    );
+  if (google.count === 0)
+    return (
+      <div className="agenda-diagnosis" role="status">
+        <strong>
+          Conta conectada{google.email ? ` (${google.email})` : ""}, mas
+          nenhum compromisso na agenda principal entre{" "}
+          {shortDate(google.window_start)} e {shortDate(google.window_end)}.
+        </strong>
+        <span>
+          Foram lidas {google.calendars?.length ?? 1}{" "}
+          {(google.calendars?.length ?? 1) === 1 ? "agenda" : "agendas"} desta
+          conta
+          {google.calendars?.length
+            ? `: ${google.calendars.map((c) => `${c.name} (${c.count})`).join(", ")}`
+            : ""}
+          . Se exames e consultas estão em outra conta, ou numa agenda não
+          selecionada no Google Agenda, eles não aparecem aqui. Confira em
+          qual conta/agenda eles estão
+          {google.last_sync
+            ? ` · última leitura ${new Date(google.last_sync).toLocaleString("pt-BR", { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" })}`
+            : ""}
+          .
+        </span>
+        <button className="ghost sm" onClick={onRetry}>
+          Ler de novo
+        </button>
+      </div>
+    );
+  return (
+    <p className="agenda-google-note">
+      <GoogleBadge /> {google.email || "conta conectada"} · {google.count}{" "}
+      {google.count === 1 ? "compromisso lido" : "compromissos lidos"}
+      {google.calendars?.length
+        ? ` em ${google.calendars.length} ${google.calendars.length === 1 ? "agenda" : "agendas"} (${google.calendars.map((c) => `${c.name}: ${c.count}`).join(", ")})`
+        : ""}{" "}
+      · somente leitura aqui{eventCount === 0 ? " · nada neste período" : ""}
+      {google.calendars_error ? ` · ${google.calendars_error}` : ""}
+    </p>
+  );
+}
+
+function DayRows({
+  rows,
+  settings,
+  now,
+  onOpen,
+}: {
+  rows: AgendaEvent[];
+  settings: AgendaSettings;
+  now: Date;
+  onOpen: (event: AgendaEvent) => void;
+}) {
+  return (
+    <>
+      {rows.map((event) => {
+        const start = new Date(event.starts_at);
+        const end = event.ends_at
+          ? new Date(event.ends_at)
+          : new Date(start.getTime() + 3600000);
+        const past = end.getTime() <= now.getTime();
+        return (
+          <button
+            key={event.ref}
+            className={`day-row${past ? " past" : ""}`}
+            onClick={() => onOpen(event)}
+          >
+            <span className="day-when">
+              {event.all_day
+                ? "Dia todo"
+                : `${start.toLocaleDateString("pt-BR", { weekday: "short", day: "numeric", month: "short" })} · ${timeOf(start)}–${timeOf(end)}`}
+            </span>
+            <span
+              className="agenda-dot"
+              style={{ background: eventColor(event, settings) }}
+              aria-hidden
+            />
+            <span className="row-body">
+              <strong className={event.status === "concluido" ? "done-text" : ""}>
+                {event.title}
+              </strong>
+              <small>
+                {eventFrontLabel(event, settings)}
+                {event.location ? ` · ${event.location}` : ""}
+              </small>
+            </span>
+            {isGoogleEvent(event) && <GoogleBadge event={event} />}
+          </button>
+        );
+      })}
+    </>
+  );
+}
+
+/** Mês completo: grade, hoje destacado, clicar no dia mostra os compromissos. */
+function MonthAgenda({
+  anchor,
   events,
   settings,
   now,
-  onFocus,
   onOpen,
   onCreate,
+  compact = false,
 }: {
-  monday: Date;
-  focus: Date;
+  anchor: Date;
   events: AgendaEvent[];
   settings: AgendaSettings;
   now: Date;
-  onFocus: (day: Date) => void;
   onOpen: (event: AgendaEvent) => void;
   onCreate: (start: Date) => void;
+  compact?: boolean;
 }) {
-  const summary = weekSummary(events, monday);
-  const rows = eventsOnDay(events, focus).filter(
+  const [selected, setSelected] = useState<Date>(() => startOfDay(now));
+  const days = monthGrid(anchor);
+  const rows = eventsOnDay(events, selected).filter(
     (event) => event.status !== "cancelado",
   );
-  const isToday = sameDay(focus, now);
-  const focusLabel = focus.toLocaleDateString("pt-BR", {
-    weekday: "long",
-    day: "numeric",
-    month: "long",
-  });
-  let nowShown = false;
   return (
-    <div className="home-agenda-body">
-      <div className="week-strip" role="group" aria-label="Semana resumida">
-        {summary.map(({ day, count, titles }) => {
-          const selected = sameDay(day, focus);
+    <div className={`month-agenda${compact ? " compact" : ""}`}>
+      <div className="month-grid" role="grid" aria-label="Calendário do mês">
+        {["seg", "ter", "qua", "qui", "sex", "sáb", "dom"].map((label) => (
+          <span key={label} className="month-weekday" aria-hidden>
+            {label}
+          </span>
+        ))}
+        {days.map((day) => {
+          const dayRows = eventsOnDay(events, day).filter(
+            (event) => event.status !== "cancelado",
+          );
+          const inMonth = day.getMonth() === anchor.getMonth();
           const today = sameDay(day, now);
+          const isSelected = sameDay(day, selected);
           return (
             <button
               key={day.toISOString()}
-              className={`week-day${selected ? " selected" : ""}${today ? " today" : ""}`}
-              aria-pressed={selected}
-              aria-label={`${day.toLocaleDateString("pt-BR", { weekday: "long", day: "numeric", month: "long" })}: ${count} ${count === 1 ? "compromisso" : "compromissos"}`}
-              onClick={() => onFocus(startOfDay(day))}
+              className={`month-day${inMonth ? "" : " outside"}${today ? " today" : ""}${isSelected ? " selected" : ""}`}
+              aria-pressed={isSelected}
+              aria-label={`${day.toLocaleDateString("pt-BR", { weekday: "long", day: "numeric", month: "long" })}: ${dayRows.length} ${dayRows.length === 1 ? "compromisso" : "compromissos"}`}
+              onClick={() => setSelected(startOfDay(day))}
             >
-              <span className="week-day-head">
-                <span>
-                  {day.toLocaleDateString("pt-BR", { weekday: "short" })}
-                </span>
+              <span className="month-day-head">
                 <strong>{day.getDate()}</strong>
-                {count > 0 && <span className="badge">{count}</span>}
+                {dayRows.length > 0 && (
+                  <span className="month-count">{dayRows.length}</span>
+                )}
               </span>
-              {titles.map((title) => (
-                <span className="week-chip" key={title}>
-                  {title}
+              {!compact &&
+                dayRows.slice(0, 2).map((event) => (
+                  <span className="month-chip" key={event.ref} title={event.title}>
+                    {event.all_day ? "" : `${timeOf(new Date(event.starts_at))} `}
+                    {event.title}
+                  </span>
+                ))}
+              {compact && dayRows.length > 0 && (
+                <span className="month-dots" aria-hidden>
+                  {dayRows.slice(0, 3).map((event) => (
+                    <span
+                      key={event.ref}
+                      className="agenda-dot"
+                      style={{ background: eventColor(event, settings) }}
+                    />
+                  ))}
                 </span>
-              ))}
-              {count > titles.length && (
-                <span className="week-more">+{count - titles.length} mais</span>
               )}
-              {count === 0 && <span className="week-empty">livre</span>}
             </button>
           );
         })}
       </div>
-      <section
-        className="day-timeline"
-        aria-label={`Dia completo: ${focusLabel}`}
-      >
+      {!compact && (
+        <section
+          className="day-timeline month-selected"
+          aria-label={`Compromissos de ${selected.toLocaleDateString("pt-BR")}`}
+        >
+          <header className="day-timeline-head">
+            <strong>
+              {selected.toLocaleDateString("pt-BR", {
+                weekday: "long",
+                day: "numeric",
+                month: "long",
+              })}
+              <span className="badge">
+                {rows.length} {rows.length === 1 ? "compromisso" : "compromissos"}
+              </span>
+            </strong>
+            <button
+              className="ghost sm"
+              onClick={() => {
+                const start = new Date(selected);
+                start.setHours(9, 0, 0, 0);
+                onCreate(start);
+              }}
+            >
+              <Plus size={14} aria-hidden /> Novo neste dia
+            </button>
+          </header>
+          {rows.length ? (
+            <DayRows rows={rows} settings={settings} now={now} onOpen={onOpen} />
+          ) : (
+            <p className="agenda-list-empty">Nada agendado neste dia.</p>
+          )}
+        </section>
+      )}
+    </div>
+  );
+}
+
+/**
+ * Home seca: mês compacto ao lado de hoje/próximos. Sem semana detalhada,
+ * sem excesso — o detalhe fica na tela Agenda.
+ */
+function HomeAgenda({
+  anchor,
+  events,
+  settings,
+  now,
+  onOpen,
+  onCreate,
+}: {
+  anchor: Date;
+  events: AgendaEvent[];
+  settings: AgendaSettings;
+  now: Date;
+  onOpen: (event: AgendaEvent) => void;
+  onCreate: (start: Date) => void;
+}) {
+  const upcoming = [...events]
+    .filter(
+      (event) =>
+        event.status !== "cancelado" &&
+        event.status !== "concluido" &&
+        Date.parse(event.ends_at ?? event.starts_at) > startOfDay(now).getTime(),
+    )
+    .sort((a, b) => Date.parse(a.starts_at) - Date.parse(b.starts_at))
+    .slice(0, 6);
+  const todayRows = upcoming.filter((event) =>
+    sameDay(new Date(event.starts_at), now),
+  );
+  return (
+    <div className="home-agenda-body dry">
+      <MonthAgenda
+        anchor={anchor}
+        events={events}
+        settings={settings}
+        now={now}
+        onOpen={onOpen}
+        onCreate={onCreate}
+        compact
+      />
+      <section className="day-timeline" aria-label="Hoje e próximos compromissos">
         <header className="day-timeline-head">
           <strong>
-            {isToday ? "Hoje" : focusLabel}
+            Hoje e próximos
             <span className="badge">
-              {rows.length}{" "}
-              {rows.length === 1 ? "compromisso" : "compromissos"}
+              {todayRows.length} hoje
             </span>
           </strong>
           <button
             className="ghost sm"
             onClick={() => {
-              const start = new Date(focus);
-              if (isToday) {
-                const next = new Date(now.getTime() + 3600000);
-                next.setMinutes(next.getMinutes() < 30 ? 30 : 0, 0, 0);
-                onCreate(next);
-              } else {
-                start.setHours(9, 0, 0, 0);
-                onCreate(start);
-              }
+              const start = new Date(now.getTime() + 3600000);
+              start.setMinutes(start.getMinutes() < 30 ? 30 : 0, 0, 0);
+              onCreate(start);
             }}
           >
-            <Plus size={14} aria-hidden /> Novo neste dia
+            <Plus size={14} aria-hidden /> Novo
           </button>
         </header>
-        {rows.length ? (
-          rows.map((event) => {
-            const start = new Date(event.starts_at);
-            const end = event.ends_at
-              ? new Date(event.ends_at)
-              : new Date(start.getTime() + 3600000);
-            const past = isToday && end.getTime() <= now.getTime();
-            const showNow =
-              isToday &&
-              !nowShown &&
-              !event.all_day &&
-              start.getTime() > now.getTime();
-            if (showNow) nowShown = true;
-            return (
-              <div key={event.ref}>
-                {showNow && (
-                  <div className="day-now" aria-label={`Agora, ${timeOf(now)}`}>
-                    <span>agora · {timeOf(now)}</span>
-                  </div>
-                )}
-                <button
-                  className={`day-row${past ? " past" : ""}`}
-                  onClick={() => onOpen(event)}
-                >
-                  <span className="day-when">
-                    {event.all_day
-                      ? "Dia todo"
-                      : `${timeOf(start)}–${timeOf(end)}`}
-                  </span>
-                  <span
-                    className="agenda-dot"
-                    style={{ background: eventColor(event, settings) }}
-                    aria-hidden
-                  />
-                  <span className="row-body">
-                    <strong
-                      className={
-                        event.status === "concluido" ? "done-text" : ""
-                      }
-                    >
-                      {event.title}
-                    </strong>
-                    <small>
-                      {eventFrontLabel(event, settings)}
-                      {event.location ? ` · ${event.location}` : ""}
-                    </small>
-                  </span>
-                  {isGoogleEvent(event) && <GoogleBadge />}
-                </button>
-              </div>
-            );
-          })
+        {upcoming.length ? (
+          <DayRows rows={upcoming} settings={settings} now={now} onOpen={onOpen} />
         ) : (
           <p className="agenda-list-empty">
-            Nada agendado neste dia. Clique em “Novo neste dia” para criar o
-            primeiro compromisso.
+            Nenhum compromisso próximo. O motivo, se a conta Google estiver
+            desconectada ou vazia, está explicado acima.
           </p>
         )}
       </section>
     </div>
   );
 }
-
 function AgendaList({
   days,
   events,
@@ -1296,7 +1497,7 @@ function AgendaList({
                       {isGoogleEvent(event) && (
                         <>
                           {" "}
-                          <GoogleBadge />
+                          <GoogleBadge event={event} />
                         </>
                       )}
                     </small>
@@ -1582,7 +1783,7 @@ function EventModal({
         </header>
         <div className="panel-body">
           <p>
-            <GoogleBadge /> Somente leitura no Monitor: para alterar ou
+            <GoogleBadge event={event ?? undefined} /> Somente leitura no Monitor: para alterar ou
             excluir, abra no Google Agenda.
           </p>
           <dl className="facts">

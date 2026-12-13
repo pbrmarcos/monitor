@@ -13,7 +13,43 @@ export type Demand = {
   return_date: string | null;
   summary: string;
   origin_ref?: string;
+  /** manual | email | emerson | formulario | instagram | whatsapp | crm */
+  origin_kind?: string;
+  created_by?: string;
+  feedback?: string;
 };
+export type DemandAttachment = {
+  id: number;
+  demand_id: number;
+  original_name: string;
+  organized_path: string;
+  file_name: string;
+  kind: string;
+  person: string;
+  doc_date: string | null;
+  number: string;
+  requested_by: string;
+  personal: boolean;
+  size: number;
+  created_at: string;
+};
+export async function downloadAttachment(
+  demandId: number,
+  attachment: DemandAttachment,
+) {
+  const response = await request(
+    `/demands/${demandId}/attachments/${attachment.id}/download`,
+    "GET",
+  );
+  if (!response.ok) throw new Error("Não foi possível abrir o anexo.");
+  const url = URL.createObjectURL(await response.blob());
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = attachment.file_name;
+  link.target = "_blank";
+  link.click();
+  setTimeout(() => URL.revokeObjectURL(url), 60_000);
+}
 export type Importance = "acao" | "importante" | "revisar" | "info";
 export type Analysis = {
   categoria: string;
@@ -43,6 +79,9 @@ export type Email = {
   analysis: Analysis | null;
   demand_id: number | null;
   suggestion_id: number | null;
+  monitor_read?: boolean;
+  triage_status?: string;
+  imap_seen?: boolean;
 };
 export type Suggestion = {
   id: number;
@@ -211,7 +250,7 @@ export type EmersonPanel = {
 /* ── Agenda editável ─────────────────────────────────────────────── */
 /** Frentes pessoais têm id >= 101; as de trabalho são 1–4. */
 export type PersonalFront = { id: number; name: string; color: string };
-export type AgendaView = "semana" | "dia" | "lista";
+export type AgendaView = "mes" | "semana" | "dia" | "lista";
 export type AgendaSettings = {
   view: AgendaView | string;
   show_weekend: boolean;
@@ -229,6 +268,9 @@ export type AgendaEvent = {
   /** Compromisso lido do Google Agenda: aparece, mas edita só no Google. */
   read_only?: boolean;
   google_id?: string;
+  calendar_id?: string;
+  calendar_name?: string;
+  calendar_primary?: boolean;
   html_link?: string;
   id: number;
   title: string;
@@ -248,6 +290,21 @@ export type AgendaGoogleState = {
   error: string;
   read_only: boolean;
   count: number;
+  configured?: boolean;
+  /** nao_conectado | erro | vazio | ok — o motivo quando está zerado. */
+  diagnosis?: string;
+  window_start?: string | null;
+  window_end?: string | null;
+  last_sync?: string | null;
+  calendars?: AgendaCalendarInfo[];
+  calendars_error?: string;
+};
+export type AgendaCalendarInfo = {
+  id?: string;
+  name: string;
+  primary: boolean;
+  count: number;
+  error?: string;
 };
 export type AgendaResponse = {
   events: AgendaEvent[];
@@ -275,7 +332,37 @@ export type AppSettings = {
   model: string;
   priority_senders: string[];
   keep_model_warm?: boolean;
+  triage_auto?: boolean;
+  triage_mark_imap?: boolean;
 };
+
+/* ── Triagem automática com aprendizado ── */
+export type TriageRule = {
+  id: number;
+  kind: "suprimir" | "rebaixar" | "priorizar" | string;
+  match_type: string;
+  pattern: string;
+  front_id: number | null;
+  hits: number;
+  created_at: string;
+};
+export type TriageLogEntry = {
+  id: number;
+  email_id: number;
+  action: string;
+  detail: string;
+  demand_id: number | null;
+  imap_marked: boolean;
+  sender: string;
+  subject: string;
+  monitor_read: boolean;
+  created_at: string;
+};
+export type DemandFeedbackVerdict =
+  | "urgente"
+  | "nao_urgente"
+  | "nao_demanda"
+  | "nao_replicar";
 export type ModelRuntime = {
   state: string;
   detail: string;
@@ -346,7 +433,9 @@ export const stages = {
   qualificacao: "Em qualificação",
   preparar_proposta: "Preparar proposta",
   proposta_enviada: "Proposta enviada",
+  aguardando_retorno: "Aguardando retorno",
   acompanhar: "Acompanhar",
+  concluida: "Concluída",
   ganho: "Ganho",
   perdido: "Perdido",
 };
@@ -554,6 +643,7 @@ export type Calendar = {
   read_events?: number;
   read_last_sync?: string | null;
   read_error?: string;
+  read_calendars?: { name: string; primary: boolean; count: number }[];
 };
 export type Attachment = {
   id: number;

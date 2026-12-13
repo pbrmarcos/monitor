@@ -1,244 +1,27 @@
 import { useCallback, useEffect, useState } from "react";
+import { Activity, ArrowUpRight } from "lucide-react";
+import { demoConnected } from "../demo";
 import {
-  Activity,
-  ArrowRight,
-  ArrowUpRight,
-  CalendarClock,
-  CircleCheck,
-  CircleDashed,
-  Globe,
-  Mail,
-  Workflow,
-} from "lucide-react";
-import { demoConnected, today } from "../demo";
-import {
-  awaitingMail,
-  buildPriorities,
-  groupLabels,
-  groupOrder,
-  PriorityItem,
-  waitingLabel,
-} from "../priorities";
-import { api, type AgendaEvent, type ConnectedProject } from "../api";
+  api,
+  type ConnectedProject,
+  type Demand,
+  type DemandFeedbackVerdict,
+} from "../api";
 import type { Monitor } from "../store";
-import { Agenda, agendaFrontLabel } from "./Agenda";
-import { demoAgendaSettings } from "../demo";
+import { Agenda } from "./Agenda";
 import { EmersonDecisions, EmersonHome, useEmerson } from "./Emerson";
-import { Site, useSites } from "./Sites";
+import { Site } from "./Sites";
 import { Avatar, Empty, frontLabel, Panel, sample } from "../ui";
 
-const channelLabel = (channel: string) =>
-  channel === "manual" ? "criada por você" : channel;
-
-function ItemActions({ item, m }: { item: PriorityItem; m: Monitor }) {
-  const { ref } = item;
-  if (ref.type === "email")
-    return (
-      <>
-        {ref.suggestion ? (
-          <button
-            className="primary sm"
-            onClick={() => void m.acceptSuggestion(ref.suggestion!)}
-          >
-            Criar demanda
-          </button>
-        ) : (
-          <button className="sm" onClick={() => m.emailToDemand(ref.email)}>
-            Revisar e criar
-          </button>
-        )}
-        <button className="ghost sm" onClick={() => m.setPage("E-mails")}>
-          Abrir e-mail
-        </button>
-      </>
-    );
-  if (ref.type === "suggestion")
-    return (
-      <>
-        <button
-          className="primary sm"
-          onClick={() => void m.acceptSuggestion(ref.suggestion)}
-        >
-          Criar demanda
-        </button>
-        <button
-          className="ghost sm"
-          onClick={() => void m.dismissSuggestion(ref.suggestion)}
-        >
-          Descartar
-        </button>
-      </>
-    );
-  if (ref.type === "demand")
-    return (
-      <button className="sm" onClick={() => m.setDetail(ref.demand)}>
-        Abrir demanda
-      </button>
-    );
-  if (ref.type === "site")
-    return (
-      <button className="sm" onClick={() => m.setPage("Sites")}>
-        Ver site
-      </button>
-    );
-  return (
-    <button className="sm" onClick={() => m.setPage("Configurações")}>
-      Corrigir
-    </button>
-  );
-}
-
-function PriorityCenter({ m, sites }: { m: Monitor; sites: Site[] }) {
-  const now = Date.now();
-  const items = buildPriorities({
-    demands: m.visible,
-    emails: m.inbox,
-    suggestions: m.suggested,
-    accounts: m.accounts,
-    sites: m.preview ? [] : sites,
-    front: m.front,
-    today: today(),
-    now,
-  });
-  const waiting = awaitingMail(m.inbox).length;
-  const dueNow = items.some((i) => i.group === "hoje");
-  return (
-    <Panel
-      title="Central de prioridades"
-      action={
-        <button className="ghost sm" onClick={() => m.setPage("Demandas")}>
-          Ver demandas
-          <ArrowUpRight size={16} />
-        </button>
-      }
-    >
-      {items.length ? (
-        groupOrder.map((group) => {
-          const rows = items.filter((i) => i.group === group);
-          if (!rows.length) return null;
-          return (
-            <section
-              className="priority-group"
-              key={group}
-              aria-label={groupLabels[group]}
-            >
-              <h3>
-                {groupLabels[group]}{" "}
-                <span className="badge">{rows.length}</span>
-              </h3>
-              {rows.map((item) => (
-                <div className="row" key={item.key}>
-                  <span className="row-body">
-                    <strong className="truncate">{item.title}</strong>
-                    <small className="truncate">
-                      {frontLabel(item.front_id)} · {channelLabel(item.channel)}
-                      {item.since && ` · ${waitingLabel(item.since, now)}`}
-                      {item.reason && ` · ${item.reason}`}
-                    </small>
-                  </span>
-                  <ItemActions item={item} m={m} />
-                </div>
-              ))}
-            </section>
-          );
-        })
-      ) : (
-        <Empty icon={CircleCheck} text="Nada pede a sua atenção agora." />
-      )}
-      {!dueNow && (m.open.length > 0 || waiting > 0) && (
-        <p className="priority-note">
-          Nenhuma demanda vence hoje. Você ainda tem {m.open.length}{" "}
-          {m.open.length === 1 ? "demanda aberta" : "demandas abertas"} e{" "}
-          {waiting} {waiting === 1 ? "e-mail esperando" : "e-mails esperando"}{" "}
-          sua decisão.
-        </p>
-      )}
-    </Panel>
-  );
-}
-
-function FirstSteps({ m }: { m: Monitor }) {
-  const model =
-    !!m.ollama?.available && m.ollama.models.includes(m.settings.model);
-  const steps = [
-    {
-      done: !!m.storage?.files_dir,
-      title: "Pasta de arquivos",
-      text: m.storage?.files_dir
-        ? m.storage.files_dir
-        : "Escolha onde ficam backups e arquivos, de preferência no OneDrive.",
-      action: "Escolher pasta",
-    },
-    {
-      done: m.accounts.length > 0,
-      title: "Contas de e-mail",
-      text: m.accounts.length
-        ? `${m.accounts.length} conta(s) em leitura.`
-        : "Conecte as caixas das suas frentes. O Monitor só lê, nunca altera.",
-      action: "Conectar conta",
-    },
-    {
-      done: model,
-      title: "IA local",
-      text: model
-        ? "Ollama e modelo prontos."
-        : m.ollama?.available
-          ? "O modelo escolhido ainda não foi baixado."
-          : "Ollama não detectado. Sem ele, as regras fazem a triagem.",
-      action: "Configurar IA",
-    },
-  ];
-  if (steps.every((step) => step.done)) return null;
-  return (
-    <Panel
-      title="Primeiros passos"
-      action={
-        <span className="badge">
-          {steps.filter((step) => step.done).length} de 3
-        </span>
-      }
-    >
-      <div className="steps">
-        {steps.map((step) => (
-          <div className={`step ${step.done ? "done" : ""}`} key={step.title}>
-            {step.done ? <CircleCheck size={20} /> : <CircleDashed size={20} />}
-            <h3>{step.title}</h3>
-            <p className={step.done ? "truncate" : ""}>{step.text}</p>
-            {!step.done && (
-              <button
-                className="link"
-                onClick={() => m.setPage("Configurações")}
-              >
-                {step.action}
-              </button>
-            )}
-          </div>
-        ))}
-      </div>
-    </Panel>
-  );
-}
-
-function relativeWhen(iso: string): string {
-  const start = new Date(iso);
-  const minutes = Math.round((start.getTime() - Date.now()) / 60000);
-  const time = start.toLocaleTimeString("pt-BR", {
-    hour: "2-digit",
-    minute: "2-digit",
-  });
-  if (minutes <= 0) return `agora · começou às ${time}`;
-  if (minutes < 60) return `em ${minutes} min · ${time}`;
-  const sameDay = start.toDateString() === new Date().toDateString();
-  const tomorrow = new Date(Date.now() + 86400000).toDateString();
-  if (sameDay) return `hoje às ${time} · em ${Math.floor(minutes / 60)}h${String(minutes % 60).padStart(2, "0")}`;
-  if (start.toDateString() === tomorrow) return `amanhã às ${time}`;
-  return `${start.toLocaleDateString("pt-BR", { weekday: "short", day: "numeric", month: "short" })} às ${time}`;
-}
-
+/**
+ * Visão geral seca (dashboard de controle): quatro blocos e nada mais.
+ * 1) Status dos projetos · 2) Emerson e suas prioridades/decisões ·
+ * 3) Agenda (mês + próximos) · 4) Demandas automáticas com feedback.
+ * O detalhe de projetos conectados e a antiga central de prioridades
+ * saíram daqui: prioridades são do Emerson, detalhe fica em Configurações.
+ */
 export function Overview({ m }: { m: Monitor }) {
-  const { sites } = useSites(m);
   const emerson = useEmerson(m);
-  const [nextEvent, setNextEvent] = useState<AgendaEvent | null>(null);
   const now = new Date();
   const greeting =
     now.getHours() < 12
@@ -254,65 +37,191 @@ export function Overview({ m }: { m: Monitor }) {
   });
   const dateLabel = rawDate.charAt(0).toUpperCase() + rawDate.slice(1);
   return (
-    <div className="home">
-      <header className="home-hero">
+    <div className="home dry">
+      <header className="home-hero dry">
         <div className="home-greeting">
           <span className="eyebrow">{dateLabel}</span>
           <h2>
             {greeting}, {firstName}.
           </h2>
           <p>
-            {m.open.length} {m.open.length === 1 ? "demanda aberta" : "demandas abertas"}
+            {m.open.length}{" "}
+            {m.open.length === 1 ? "demanda aberta" : "demandas abertas"}
             {m.dueToday.length > 0 &&
               ` · ${m.dueToday.length} para hoje ou em atraso`}
-            {" · "}sua agenda é o centro do dia.
           </p>
         </div>
-        <div className="next-event" aria-label="Próximo compromisso">
-          <span className="eyebrow">
-            <CalendarClock size={13} aria-hidden /> Próximo compromisso
-          </span>
-          {nextEvent ? (
-            <>
-              <strong>{nextEvent.title}</strong>
-              <small>
-                {relativeWhen(nextEvent.starts_at)}
-                {nextEvent.source === "google"
-                  ? " · Google Agenda"
-                  : nextEvent.front_id
-                    ? ` · ${agendaFrontLabel(nextEvent.front_id, demoAgendaSettings)}`
-                    : ""}
-                {nextEvent.location ? ` · ${nextEvent.location}` : ""}
-              </small>
-            </>
-          ) : (
-            <>
-              <strong>Nada agendado por agora</strong>
-              <small>
-                Clique num horário vazio da agenda para criar o próximo
-                compromisso.
-              </small>
-            </>
-          )}
-          <a className="link" href="#agenda">
-            Ver na agenda
-          </a>
-        </div>
       </header>
-      {m.connected && !m.preview && <FirstSteps m={m} />}
+      <StatusStrip m={m} />
       <EmersonHome m={m} emerson={emerson} />
       <EmersonDecisions m={m} emerson={emerson} />
       <div id="agenda" className="home-agenda">
-        <Agenda m={m} onNextEvent={setNextEvent} variant="home" />
+        <Agenda m={m} variant="home" />
       </div>
-      <ProjectsPanel m={m} sites={sites} />
-      <PriorityCenter m={m} sites={sites} />
-      <p className="footnote">
-        <span className="dot" /> Seus dados ficam neste computador. Só os
-        resumos sinalizados e suas perguntas ao Emerson passam pelo seu relay
-        no VPS.
-      </p>
+      <AutoDemands m={m} />
     </div>
+  );
+}
+
+const statusWord: Record<string, string> = {
+  ok: "ok",
+  erro: "atenção",
+  sem_verificacao: "sem verificação",
+  nao_conectado: "não conectado",
+  pausado: "pausado",
+};
+
+/** Faixa compacta de saúde: um chip por projeto, detalhe em Configurações. */
+export function StatusStrip({ m }: { m: Monitor }) {
+  const [projects, setProjects] = useState<ConnectedProject[]>(
+    m.preview ? demoConnected : [],
+  );
+  useEffect(() => {
+    if (m.preview) {
+      setProjects(demoConnected);
+      return;
+    }
+    if (!m.connected) return;
+    api<{ projects: ConnectedProject[] }>("/connected")
+      .then((data) => setProjects(data.projects))
+      .catch(() => {});
+  }, [m.connected, m.preview]);
+  if (!projects.length) return null;
+  const attention = projects.filter((p) => p.status === "erro").length;
+  return (
+    <section className="status-strip" aria-label="Status dos projetos">
+      <span className="status-strip-label">
+        Status{attention ? ` · ${attention} pedindo atenção` : " · tudo ok"}
+      </span>
+      <div className="status-chips">
+        {projects.map((project) => {
+          const lastSync = project.services
+            .map((s) => s.last_sync)
+            .filter(Boolean)
+            .sort()
+            .at(-1);
+          return (
+            <button
+              key={project.front_id}
+              className={`status-chip status-${project.status}`}
+              title={`${project.project}: ${statusWord[project.status] ?? project.status}${lastSync ? ` · última sincronização ${new Date(lastSync).toLocaleString("pt-BR", { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" })}` : ""}`}
+              onClick={() => m.setPage("Configurações")}
+            >
+              <span
+                className={`dot${project.status === "ok" ? "" : project.status === "erro" ? " danger" : " off"}`}
+                aria-hidden
+              />
+              {project.project}
+              <small>{statusWord[project.status] ?? project.status}</small>
+            </button>
+          );
+        })}
+      </div>
+    </section>
+  );
+}
+
+const originLabel: Record<string, string> = {
+  email: "e-mail",
+  emerson: "Emerson",
+  formulario: "formulário",
+  instagram: "Instagram",
+  whatsapp: "WhatsApp",
+  crm: "CRM",
+  agenda: "agenda",
+  manual: "manual",
+};
+
+const feedbackButtons: { verdict: DemandFeedbackVerdict; label: string }[] = [
+  { verdict: "urgente", label: "Urgente" },
+  { verdict: "nao_urgente", label: "Não é urgente" },
+  { verdict: "nao_demanda", label: "Não é demanda" },
+  { verdict: "nao_replicar", label: "Não replicar assim" },
+];
+
+/**
+ * Demandas que nasceram sozinhas (triagem de e-mail, preparação da agenda, Emerson, CRM futuro).
+ * O feedback em cada uma ensina a triagem a não replicar o que não serve.
+ */
+export function AutoDemands({ m }: { m: Monitor }) {
+  const [done, setDone] = useState<Record<number, string>>({});
+  const rows = m.demands
+    .filter(
+      (d) =>
+        (!m.front || d.front_id === m.front) &&
+        !["ganho", "perdido"].includes(d.stage) &&
+        (d.created_by === "triagem" ||
+          ["email", "emerson", "crm", "agenda"].includes(d.origin_kind ?? "")),
+    )
+    .slice(0, 5);
+  async function feedback(demand: Demand, verdict: DemandFeedbackVerdict) {
+    if (m.preview) {
+      setDone((old) => ({ ...old, [demand.id]: verdict }));
+      m.setNotice("Feedback registrado (demonstração).");
+      return;
+    }
+    try {
+      await api(`/demands/${demand.id}/feedback`, "POST", { verdict });
+      setDone((old) => ({ ...old, [demand.id]: verdict }));
+      m.setNotice(
+        verdict === "nao_demanda" || verdict === "nao_replicar"
+          ? "Anotado: demandas assim não nascem mais sozinhas."
+          : "Feedback salvo. A triagem aprende com ele.",
+      );
+      await m.refreshDemands();
+    } catch (e) {
+      m.fail(e);
+    }
+  }
+  return (
+    <Panel
+      title="Demandas automáticas"
+      action={
+        <button className="ghost sm" onClick={() => m.setPage("Demandas")}>
+          Ver demandas
+          <ArrowUpRight size={16} />
+        </button>
+      }
+    >
+      {rows.length ? (
+        rows.map((demand) => (
+          <div className="row auto-demand" key={demand.id}>
+            <span className="row-body">
+              <button className="link strong" onClick={() => m.setDetail(demand)}>
+                {demand.title}
+              </button>
+              <small className="truncate">
+                {frontLabel(demand.front_id)} · via{" "}
+                {originLabel[demand.origin_kind ?? demand.channel] ??
+                  demand.channel}
+                {demand.contact ? ` · ${demand.contact}` : ""}
+                {demand.priority === "alta" ? " · urgente" : ""}
+                {done[demand.id] || demand.feedback
+                  ? ` · feedback: ${feedbackButtons.find((b) => b.verdict === (done[demand.id] || demand.feedback))?.label ?? ""}`
+                  : ""}
+              </small>
+            </span>
+            <span className="feedback-buttons" aria-label={`Feedback: ${demand.title}`}>
+              {feedbackButtons.map(({ verdict, label }) => (
+                <button
+                  key={verdict}
+                  className="ghost sm"
+                  aria-pressed={(done[demand.id] || demand.feedback) === verdict}
+                  onClick={() => void feedback(demand, verdict)}
+                >
+                  {label}
+                </button>
+              ))}
+            </span>
+          </div>
+        ))
+      ) : (
+        <Empty
+          icon={Activity}
+          text="Nenhuma demanda automática aberta. E-mails que pedem ação viram demanda sozinhos; o resto sai como lido."
+        />
+      )}
+    </Panel>
   );
 }
 

@@ -79,7 +79,7 @@ def test_collection_commit_before_ack_retry_and_accept_once(tmp_path):
         assert forms.sync(app.state.engine, vault, transport=httpx.MockTransport(transport))
         entries = api.get('/forms').json()
         assert len(entries) == 1
-        assert len([n for n in api.get('/notifications').json() if n['kind'] == 'formulario']) == 1
+        assert len([n for n in api.get('/notifications').json() if n['kind'] == 'formulario']) == 0  # formulário vira demanda, sem sino
         identifier = entries[0]['id']
         first = api.post(f'/forms/{identifier}/accept').json()
         assert api.post(f'/forms/{identifier}/accept').json() == first

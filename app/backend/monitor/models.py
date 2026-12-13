@@ -33,7 +33,92 @@ class Demand(SQLModel, table=True):
     return_date: date | None = None
     summary: str = ''
     origin_ref: str = ''
+    # Origem padronizada para o dashboard/CRM futuro:
+    # manual | email | emerson | agenda | formulario | instagram | whatsapp | crm
+    origin_kind: str = 'manual'
+    # Feedback do usuário em demanda automática:
+    # '' | urgente | nao_urgente | nao_demanda | nao_replicar
+    feedback: str = ''
     created_by: str = 'usuario'
+    created_at: datetime = Field(default_factory=now)
+
+
+class DemandAttachment(SQLModel, table=True):
+    """Arquivo anexado a uma demanda, cópia organizada na pasta do Monitor.
+
+    O original do usuário nunca é movido/apagado: o Monitor guarda uma
+    cópia renomeada por frente/tipo/ano e os metadados aqui (nome
+    original, origem, quem solicitou). Anexo pessoal (saúde) fica local:
+    para a ponte do Emerson vão só metadados, nunca o arquivo.
+    """
+    __table_args__ = {'sqlite_autoincrement': True}
+    id: int | None = Field(default=None, primary_key=True)
+    demand_id: int = Field(index=True)
+    original_name: str
+    organized_path: str = ''  # relativo à pasta de arquivos do Monitor
+    kind: str = 'Documento'
+    person: str = ''  # cliente/pessoa
+    doc_date: date | None = None
+    number: str = ''
+    requested_by: str = ''
+    personal: bool = False
+    size: int = 0
+    sha256: str = ''
+    created_at: datetime = Field(default_factory=now)
+
+
+class Lead(SQLModel, table=True):
+    """Lead da Rocha Comercial (CRM futuro, sem envio ativo na alpha.3)."""
+    __table_args__ = {'sqlite_autoincrement': True}
+    id: int | None = Field(default=None, primary_key=True)
+    company: str
+    contact: str = ''
+    phone: str = ''
+    origin: str = 'manual'  # manual | google_maps | indicacao | site | outro
+    brand: str = ''  # marca representada de interesse
+    stage: str = 'novo'  # novo|contatado|respondeu|qualificado|orcamento|
+    # aguardando_retorno|cliente|nao_contatar
+    owner: str = 'emerson'  # emerson | agente_rocha | marcos
+    next_action: str = ''
+    due: date | None = None
+    opt_out: bool = False
+    demand_id: int | None = None
+    created_at: datetime = Field(default_factory=now)
+    updated_at: datetime = Field(default_factory=now)
+
+
+class LeadDevice(SQLModel, table=True):
+    """Aparelho WhatsApp de um agente, com limite diário de mensagens novas."""
+    __table_args__ = {'sqlite_autoincrement': True}
+    id: int | None = Field(default=None, primary_key=True)
+    name: str
+    phone: str = ''
+    agent: str = 'emerson'  # emerson | agente_rocha | marcos
+    status: str = 'aguardando_chip'  # aguardando_chip|conectado|pausado
+    daily_limit: int = 35  # faixa segura 30-40
+    created_at: datetime = Field(default_factory=now)
+
+
+class LeadMessage(SQLModel, table=True):
+    """Histórico manual de conversa por lead (nenhum envio automático)."""
+    __table_args__ = {'sqlite_autoincrement': True}
+    id: int | None = Field(default=None, primary_key=True)
+    lead_id: int = Field(index=True)
+    device_id: int | None = None
+    direction: str = 'nota'  # nota | enviada_manual | recebida
+    text: str = ''
+    is_new_contact: bool = False
+    created_at: datetime = Field(default_factory=now)
+
+
+class LeadTemplate(SQLModel, table=True):
+    """Modelo de abordagem: só vale depois de aprovado pelo Marcos."""
+    __table_args__ = {'sqlite_autoincrement': True}
+    id: int | None = Field(default=None, primary_key=True)
+    brand: str = ''
+    title: str
+    text: str
+    approved: bool = False
     created_at: datetime = Field(default_factory=now)
 
 
@@ -82,6 +167,12 @@ class Email(SQLModel, table=True):
     uid: int = 0
     flags: str = ''
     analysis_status: str = 'pendente'
+    # Triagem automática (0.14.0-alpha.3): lido no Monitor sem apagar nada.
+    monitor_read: bool = False
+    read_at: datetime | None = None
+    # '' | pendente | lido | demanda | decisao | suprimido
+    triage_status: str = ''
+    imap_seen: bool = False
 
 
 class EmailAnalysis(SQLModel, table=True):
@@ -187,6 +278,9 @@ class Notice(SQLModel, table=True):
     dismissed_at: datetime | None = None
     read: bool = False
     desktop_status: str = Field(default='pendente', index=True)
+    # Canal WhatsApp (conversa com o Emerson): '' | aguardando_ponte |
+    # silencio | desligado | enviada
+    whatsapp_status: str = ''
     created_at: datetime = Field(default_factory=now)
 
 
@@ -480,4 +574,37 @@ class AssistantAction(SQLModel, table=True):
     status: str = 'pending'
     arguments: str = '{}'
     result: str = '{}'
+    created_at: datetime = Field(default_factory=now)
+
+
+class TriageRule(SQLModel, table=True):
+    """Regra aprendida com o feedback do usuário numa demanda automática.
+
+    kind: suprimir (não gera demanda) | rebaixar (demanda sem urgência) |
+    priorizar (demanda urgente). match_type: remetente | dominio |
+    dominio_assunto. Nunca apaga e-mail: só decide a demanda.
+    """
+    __table_args__ = {'sqlite_autoincrement': True}
+    id: int | None = Field(default=None, primary_key=True)
+    kind: str
+    match_type: str
+    pattern: str
+    front_id: int | None = None
+    source_demand_id: int | None = None
+    active: bool = True
+    hits: int = 0
+    created_at: datetime = Field(default_factory=now)
+
+
+class TriageLog(SQLModel, table=True):
+    """O que a triagem automática fez com cada e-mail (consultável)."""
+    __table_args__ = {'sqlite_autoincrement': True}
+    id: int | None = Field(default=None, primary_key=True)
+    email_id: int = Field(index=True)
+    # lido | demanda | decisao | suprimido | rebaixado | desfeito | erro_imap
+    action: str
+    detail: str = ''
+    demand_id: int | None = None
+    rule_id: int | None = None
+    imap_marked: bool = False
     created_at: datetime = Field(default_factory=now)

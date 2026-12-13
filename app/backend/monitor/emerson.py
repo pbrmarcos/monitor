@@ -28,7 +28,7 @@ from sqlmodel import Session, select
 
 from pathlib import Path
 
-from . import agenda_api, knowledge
+from . import agenda_api, knowledge, triage
 from .inbox import setting
 from .models import (AgendaEvent, Demand, Email, EmailAccount, EmailAnalysis,
                      EmersonBriefing, EmersonEmailReview, EmersonQuestion,
@@ -362,6 +362,13 @@ def sync(engine, vault, *, transport=None):
                     files = setting(db, 'files_dir', '')
                     kb_context = knowledge.context_for_emerson(
                         db, Path(files) if files else None)
+                    learned = triage.feedback_summary(db)
+                    from . import demand_files
+                    personal = demand_files.personal_metadata_summary(db)
+                    if personal:
+                        learned = f'{learned}\n\n{personal}' if learned else personal
+                    if learned:
+                        kb_context = f'{kb_context}\n\n{learned}' if kb_context else learned
                     pending = []
                     for q in db.exec(select(EmersonQuestion).where(
                             EmersonQuestion.status.in_(

@@ -1240,7 +1240,7 @@ export function EmersonHome({
   const priorities = panel?.briefing?.priorities.slice(0, 3) ?? [];
   return (
     <Panel
-      title="Emerson, seu concierge"
+      title="Emerson"
       className="emerson-strip"
       action={
         <button className="ghost sm" onClick={() => m.setPage("Emerson")}>
@@ -1254,14 +1254,14 @@ export function EmersonHome({
             <EmersonAvatar size={60} state={avatarState} />
             <div>
               <strong>
-                {panel?.briefing?.title ?? "Seu agente pessoal, aqui dentro."}
+                {panel?.briefing?.title ?? (panel?.configured ? "Prioridades a caminho." : "Aguardando a ponte.")}
               </strong>
               <small>
                 {m.preview
                   ? "Demonstração · dados fictícios"
                   : panel?.configured
                     ? freshness(panel) || panel.status
-                    : "Ponte desligada · perguntas ficam guardadas neste PC"}
+                    : "Sem ponte ainda: minhas prioridades aparecem aqui quando ela ligar. Perguntas ficam guardadas neste PC."}
               </small>
             </div>
           </div>
@@ -1356,7 +1356,7 @@ export function EmersonDecisions({
       }
     >
       <div className="decisions-strip">
-        {[...pending, ...decided.slice(0, 2)].map((item) => (
+        {[...pending.slice(0, 3), ...(pending.length ? [] : decided.slice(0, 2))].map((item) => (
           <SuggestionCard
             key={item.id}
             m={m}

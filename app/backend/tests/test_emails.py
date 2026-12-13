@@ -72,11 +72,22 @@ def test_read_only_collection_rules_and_suggestion(tmp_path, imap, monkeypatch):
         assert promo['analysis']['importancia'] == 'info' and promo['analysis']['categoria'] == 'publicidade'
         assert api.get('/ai/status').json() == {'pending': 2, 'failed': 0}  # Ollama fora do ar: fila preservada
 
-        suggestion = api.get('/suggestions').json()
-        assert len(suggestion) == 1 and suggestion[0]['email_id'] == budget['id']
-        demand = api.post(f"/suggestions/{suggestion[0]['id']}/accept").json()
-        assert demand['channel'] == 'email' and demand['created_by'] == 'ia' and demand['origin_ref'] == f"email:{budget['id']}"
+        # Triagem automática (alpha.3): orçamento vira demanda sozinho e a
+        # publicidade sai como lida, sem card de sugestão.
+        import time as _time
+        demand = None
+        for _ in range(50):
+            demands = api.get('/demands').json()
+            if demands:
+                demand = demands[0]
+                break
+            _time.sleep(0.1)
+        assert demand and demand['channel'] == 'email'
+        assert demand['created_by'] == 'triagem'
+        assert demand['origin_ref'] == f"email:{budget['id']}"
         assert api.get('/suggestions').json() == []
+        refreshed = {item['subject']: item for item in api.get('/emails').json()}
+        assert refreshed['Ofertas']['monitor_read'] is True
         linked = {item['subject']: item['demand_id'] for item in api.get('/emails').json()}
         assert linked == {'Site novo': demand['id'], 'Ofertas': None}
 
@@ -87,8 +98,12 @@ def test_read_only_collection_rules_and_suggestion(tmp_path, imap, monkeypatch):
 
     commands = ' | '.join(imap.commands).upper()
     assert 'EXAMINE' in commands and 'BODY.PEEK' in commands
-    for forbidden in ('STORE', 'SELECT ', 'EXPUNGE', 'COPY', 'MOVE', 'DELETE', 'APPEND'):
+    # A única escrita permitida é a flag \\Seen da triagem.
+    for forbidden in ('EXPUNGE', 'COPY', 'MOVE', 'DELETE', 'APPEND'):
         assert forbidden not in commands
+    for command in imap.commands:
+        if 'STORE' in command.upper():
+            assert '\\SEEN' in command.upper()
 
 
 def test_ai_queue_validates_retries_and_learns_from_corrections(tmp_path, imap, monkeypatch):

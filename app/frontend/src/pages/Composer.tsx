@@ -10,8 +10,23 @@ import {
   X,
 } from "lucide-react";
 import { ClipboardEvent, DragEvent, useEffect, useRef, useState } from "react";
-import { api, Attachment, transcribe } from "../api";
-import type { ChatApi } from "./Assistant";
+import { api, transcribe } from "../api";
+import type { Attachment as ApiAttachment, VoiceStatus } from "../api";
+
+/** Contrato mínimo do composer (o ditado é reusado pelo Emerson). */
+export type ChatApi = {
+  mode: string;
+  conversationId: number | null;
+  preview: boolean;
+  busy: boolean;
+  report: (text: string) => void;
+  ask: (
+    content: string,
+    options: { attachments: ApiAttachment[]; task?: string },
+  ) => Promise<void>;
+  refreshVoice: () => Promise<VoiceStatus>;
+  openVoiceSettings: () => void;
+};
 import { Callout } from "../ui";
 
 const MAX_FILES = 5;
@@ -29,7 +44,7 @@ type Pending = {
   image: boolean;
   thumb?: string;
   status: "uploading" | "ready" | "error";
-  attachment?: Attachment;
+  attachment?: ApiAttachment;
   error?: string;
 };
 
@@ -216,7 +231,7 @@ export function Composer({ chat, placeholder }: { chat: ChatApi; placeholder: st
       try {
         const prepared = await prepare(file);
         mark({ name: prepared.name, thumb: prepared.thumb });
-        const attachment = await api<Attachment>("/assistant/attachments", "POST", {
+        const attachment = await api<ApiAttachment>("/assistant/attachments", "POST", {
           name: prepared.name,
           data: prepared.data,
         });

@@ -28,12 +28,12 @@ import { defaultFronts, setFrontNames } from "./ui";
 export const pages = [
   "Visão geral",
   "Demandas",
+  "Leads",
   "Lembretes",
   "E-mails",
   "Sites",
   "Redes sociais",
   "Arquivos",
-  "Assistente",
   "Emerson",
   "Configurações",
 ] as const;
@@ -46,7 +46,7 @@ export type HistoryEvent = {
 
 export const defaultPrefs: Preferences = {
   name: "Marcos",
-  tagline: "Seu espaço pessoal",
+  tagline: "HUB Trabalho",
   avatar: "",
   fronts: defaultFronts,
   front_icons: ["", "", "", ""],
@@ -66,10 +66,11 @@ export const newDemand = (): Omit<Demand, "id"> => ({
   summary: "",
   origin_ref: "",
 });
-export const isClosed = (d: Demand) => ["ganho", "perdido"].includes(d.stage);
+export const isClosed = (d: Demand) => ["ganho", "perdido", "concluida"].includes(d.stage);
 
 export function useMonitor() {
   const [page, setPage] = useState<Page>("Visão geral");
+  const [settingsTab, setSettingsTab] = useState("Todas");
   const [front, setFront] = useState(0);
   const [query, setQuery] = useState("");
   const [connected, setConnected] = useState(false);
@@ -403,6 +404,8 @@ export function useMonitor() {
 
   return {
     page,
+    settingsTab,
+    setSettingsTab,
     setPage: (value: Page) => {
       setPage(value);
       setQuery("");

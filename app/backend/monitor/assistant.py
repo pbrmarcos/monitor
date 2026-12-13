@@ -86,7 +86,7 @@ DOC_BUDGET = 36000
 MARK = 'REGRA:'
 RULE_LIMIT = 50
 STAGES = {'novo': 'Novo', 'qualificacao': 'Em qualificação', 'preparar_proposta': 'Preparar proposta',
-          'proposta_enviada': 'Proposta enviada', 'acompanhar': 'Acompanhar'}
+          'proposta_enviada': 'Proposta enviada', 'acompanhar': 'Acompanhar', 'aguardando_retorno': 'Aguardando retorno', 'concluida': 'Concluída'}
 
 
 class ChatMessage(BaseModel):
